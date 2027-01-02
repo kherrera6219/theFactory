@@ -50,7 +50,7 @@ Verify there is no drift between the schema and generated TypeScript bindings (u
 
 `contracts/runtime/v1/migration-state.schema.json` (JSON Schema Draft 2020-12) defines the fail-closed contract for reversible v3-to-v4 migration state checkpoints and workspace fencing locks (`AUD-21`, `AUD-35`, `AUD-40`, `GAP-28`). It mirrors `runtime/crates/runtime-core/src/migration_state.rs` and enforces:
 
-- Strict migration state machine phases (`inventoried -> exported -> verified -> restoring -> reconciling -> committed`, any pre-commit phase `-> aborted`; no transition out of `committed`).
+- Strict migration state machine phases (`inventoried -> exported -> verified -> restoring -> reconciling -> committed`, any pre-commit phase `-> aborted`; no transition out of `committed` or `aborted`).
 - `AUD-21` / `GAP-28` consistency gate forbidding `crash_consistent` snapshots from committing or executing a live cutover.
 - `AUD-40` point-of-no-return invariant requiring `cutover_committed_at` when `phase == "committed"` and forbidding it before commit.
 - `archive_manifest_sha256` 64-character lowercase hex idempotency lock and optional v3 terminal sequence/hash checkpoint fields.

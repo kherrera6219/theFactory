@@ -8,9 +8,13 @@ perform live writes. Secrets are NEVER accepted on CLI argv — provide
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
+import stat
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +28,11 @@ from orchestrator.state_migration import (  # noqa: E402
     CURRENT_MAX_SCHEMA_VERSION,
     MigrationError,
     MigrationStateRecord,
+    _reject_symlink_chain,
     assert_no_raw_worktree_pointers,
     build_cold_recovery_inventory,
     collect_installation_inventory,
+    is_reparse_or_symlink,
     read_json_safe,
     utc_now_iso,
     write_json_atomic,
@@ -39,20 +45,80 @@ from orchestrator.state_migration_reconcile import (  # noqa: E402
     execute_cutover,
     execute_rollback,
     record_import_committed,
-    sha256_file,
     verify_archive_manifest,
 )
 
-_FORBIDDEN_SECRET_FLAGS: tuple[str, ...] = ("--passphrase", "--kek", "--secret", "--key-hex")
+_FORBIDDEN_SECRET_FLAGS: tuple[str, ...] = (
+    "--passphrase", "--password", "--kek", "--secret", "--key-hex", "--signing-key", "--token", "--api-key",
+)
+_HEX64_ANY_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_HEX_SIGNING_RE = re.compile(r"^(?:[0-9a-fA-F]{2}){16,}$")
+_DSN_CRED_RE = re.compile(r"(postgres(?:ql)?://)[^@\s/]+@", re.IGNORECASE)
+_STREAM_CHUNK = 1024 * 1024
 
 
 def _load_crypto_env() -> tuple[str | None, bytes | None]:
-    passphrase = os.getenv("MIGRATION_PASSPHRASE") or None
-    kek_hex = os.getenv("MIGRATION_KEK_HEX", "").strip()
-    kek = bytes.fromhex(kek_hex) if kek_hex else None
+    raw_passphrase = os.getenv("MIGRATION_PASSPHRASE")
+    passphrase: str | None = None
+    if raw_passphrase is not None and raw_passphrase != "":
+        if not raw_passphrase.strip():
+            raise MigrationError("MIGRATION_PASSPHRASE must not be whitespace-only")
+        passphrase = raw_passphrase
+    raw_kek = os.getenv("MIGRATION_KEK_HEX")
+    kek: bytes | None = None
+    if raw_kek is not None and raw_kek != "":
+        if not _HEX64_ANY_RE.fullmatch(raw_kek):
+            raise MigrationError("MIGRATION_KEK_HEX must be exactly 64 hex characters without whitespace")
+        kek = bytes.fromhex(raw_kek)
     if passphrase and kek is not None:
         raise MigrationError("set only one of MIGRATION_PASSPHRASE or MIGRATION_KEK_HEX")
     return passphrase, kek
+
+
+def _load_signing_key_env() -> bytes | None:
+    raw = os.getenv("MIGRATION_SIGNING_KEY_HEX")
+    if raw is None or raw == "":
+        return None
+    if not _HEX_SIGNING_RE.fullmatch(raw):
+        raise MigrationError("MIGRATION_SIGNING_KEY_HEX must be even-length hex (>= 32 chars) without whitespace")
+    return bytes.fromhex(raw)
+
+
+def _sanitize_error(exc: Exception) -> str:
+    return _DSN_CRED_RE.sub(r"\1***@", str(exc))
+
+
+def _stream_copy_atomic(src: Path, dest: Path) -> str:
+    _reject_symlink_chain(src)
+    _reject_symlink_chain(dest)
+    flags_r = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    src_fd = os.open(src, flags_r)
+    digest = hashlib.sha256()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest.with_name(f".{dest.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    flags_w = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        if not stat.S_ISREG(os.fstat(src_fd).st_mode):
+            raise MigrationError(f"export source must be a regular file: {src}")
+        dst_fd = os.open(tmp_path, flags_w, 0o600)
+        with os.fdopen(src_fd, "rb") as in_fh:
+            src_fd = -1
+            with os.fdopen(dst_fd, "wb") as out_fh:
+                for chunk in iter(lambda: in_fh.read(_STREAM_CHUNK), b""):
+                    digest.update(chunk)
+                    out_fh.write(chunk)
+                out_fh.flush()
+                os.fsync(out_fh.fileno())
+        if os.name == "posix":
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, dest)
+    except BaseException:
+        if src_fd >= 0:
+            os.close(src_fd)
+        if tmp_path.exists() or is_reparse_or_symlink(tmp_path):
+            tmp_path.unlink(missing_ok=True)
+        raise
+    return digest.hexdigest()
 
 
 def _write_output(report: dict[str, Any], output_path: Path | None) -> None:
@@ -101,13 +167,12 @@ def _cmd_export(args: argparse.Namespace) -> dict[str, Any]:
             kek=kek,
         )
         return {"ok": True, "command": "export", "dry_run": False, "envelope": meta}
-    args.dest.parent.mkdir(parents=True, exist_ok=True)
-    args.dest.write_bytes(args.src.read_bytes())
+    digest = _stream_copy_atomic(args.src, args.dest)
     return {
         "ok": True,
         "command": "export",
         "dry_run": False,
-        "artifact_sha256": sha256_file(args.dest),
+        "artifact_sha256": digest,
     }
 
 
@@ -134,18 +199,24 @@ def _cmd_restore(args: argparse.Namespace) -> dict[str, Any]:
     action = check_import_action(args.target_dir, manifest_sha)
     if action == "noop_already_imported":
         return {"ok": True, "command": "restore", "dry_run": not args.execute, "action": action, "archive_manifest_sha256": manifest_sha}
-    check_free_disk_space(args.target_dir, int(args.required_bytes))
+    required_bytes = int(args.required_bytes)
+    if required_bytes < 0:
+        raise MigrationError("--required-bytes must be >= 0")
+    if required_bytes == 0 and args.encrypted_archive is not None and args.encrypted_archive.is_file():
+        required_bytes = int(args.encrypted_archive.stat().st_size)
+    check_free_disk_space(args.target_dir, required_bytes)
     if not args.execute:
         return {"ok": True, "command": "restore", "dry_run": True, "action": "would_import", "archive_manifest_sha256": manifest_sha}
+    if args.encrypted_archive is None or args.dest is None:
+        raise MigrationError("restore --execute requires both --encrypted-archive and --dest")
     passphrase, kek = _load_crypto_env()
-    if args.encrypted_archive is not None:
-        decrypt_and_verify_archive_artifact(
-            args.encrypted_archive,
-            args.dest,
-            expected_sha256=args.expected_sha256,
-            passphrase=passphrase,
-            kek=kek,
-        )
+    decrypt_and_verify_archive_artifact(
+        args.encrypted_archive,
+        args.dest,
+        expected_sha256=args.expected_sha256,
+        passphrase=passphrase,
+        kek=kek,
+    )
     ledger_result = record_import_committed(args.target_dir, manifest_sha, summary=verified)
     return {"ok": True, "command": "restore", "dry_run": False, **ledger_result}
 
@@ -162,13 +233,24 @@ def _run_live_pg_reconcile(pg_url: str) -> dict[str, Any]:
         verify_pg_sequences,
     )
 
-    with psycopg.connect(pg_url, autocommit=True, connect_timeout=10) as conn:
-        chains = verify_pg_audit_chains(conn)
-        sequences = verify_pg_sequences(conn)
-        protections = verify_pg_audit_protections(conn)
-        quiesce = query_live_quiesce_state(conn)
-        dsar = replay_dsar_erasure_tombstones_pg(conn, dry_run=True)
-    ok = bool(chains["valid"] and sequences["valid"] and protections["valid"])
+    with psycopg.connect(pg_url, autocommit=False, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        try:
+            chains = verify_pg_audit_chains(conn)
+            sequences = verify_pg_sequences(conn)
+            protections = verify_pg_audit_protections(conn)
+            quiesce = query_live_quiesce_state(conn)
+            dsar = replay_dsar_erasure_tombstones_pg(conn, dry_run=True)
+        finally:
+            conn.rollback()
+    ok = bool(
+        chains["valid"]
+        and sequences["valid"]
+        and protections["valid"]
+        and quiesce.get("quiesced", False)
+        and int(dsar.get("resurrections_prevented", 0)) == 0
+    )
     return {
         "ok": ok,
         "audit_chains": chains,
@@ -187,7 +269,9 @@ def _cmd_reconcile(args: argparse.Namespace) -> dict[str, Any]:
         require_app_consistent=not args.allow_crash_consistent,
     )
     pg_url = os.getenv("STORAGE_SQL_POSTGRES_URL", "").strip()
-    if args.execute and pg_url:
+    if args.execute:
+        if not pg_url:
+            raise MigrationError("STORAGE_SQL_POSTGRES_URL is required for reconcile --execute")
         pg_report = _run_live_pg_reconcile(pg_url)
         return {
             "ok": bool(pg_report["ok"]),
@@ -200,7 +284,7 @@ def _cmd_reconcile(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "ok": True,
         "command": "reconcile",
-        "dry_run": not args.execute,
+        "dry_run": True,
         "manifest": summary,
         "postgres_url_configured": bool(pg_url),
     }
@@ -210,6 +294,7 @@ def _cmd_cutover(args: argparse.Namespace) -> dict[str, Any]:
     state = MigrationStateRecord.load(args.state_file)
     if not args.execute:
         return {"ok": True, "command": "cutover", "dry_run": True, "current_phase": state.phase, "consistency": state.consistency}
+    signing_key = _load_signing_key_env()
     committed, tombstone = execute_cutover(
         state,
         active_pointer_path=args.active_pointer,
@@ -218,9 +303,10 @@ def _cmd_cutover(args: argparse.Namespace) -> dict[str, Any]:
         v3_terminal_hash=args.v3_terminal_hash,
         reconciliation_ok=bool(args.reconciliation_ok),
         protections_ok=bool(args.protections_ok),
+        state_file=args.state_file,
         fence_lock_path=args.fence_lock,
+        signing_key=signing_key,
     )
-    committed.save_atomic(args.state_file)
     return {"ok": True, "command": "cutover", "dry_run": False, "state": committed.to_dict(), "tombstone": tombstone}
 
 
@@ -232,13 +318,19 @@ def _cmd_rollback(args: argparse.Namespace) -> dict[str, Any]:
         state,
         active_pointer_path=args.active_pointer,
         v3_target=args.v3_target,
+        state_file=args.state_file,
         fence_lock_path=args.fence_lock,
     )
-    aborted.save_atomic(args.state_file)
     return {"ok": True, "command": "rollback", "dry_run": False, "state": aborted.to_dict()}
 
 
 def _cmd_cold_recover(args: argparse.Namespace) -> dict[str, Any]:
+    if args.output is not None:
+        _reject_symlink_chain(args.output)
+        out_abs = Path(os.path.abspath(os.fspath(args.output.expanduser())))
+        ro_abs = Path(os.path.abspath(os.fspath(args.read_only_root.expanduser())))
+        if out_abs == ro_abs or out_abs.is_relative_to(ro_abs):
+            raise MigrationError("--output must not reside inside --read-only-root")
     report = build_cold_recovery_inventory(
         args.read_only_root,
         installation_id=args.installation_id,
@@ -365,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
     except Exception as exc:  # noqa: BLE001
-        print(json.dumps({"ok": False, "command": args.subcommand, "error": str(exc)}), file=sys.stderr)
+        print(json.dumps({"ok": False, "command": args.subcommand, "error": _sanitize_error(exc)}), file=sys.stderr)
         return 1
 
 

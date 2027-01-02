@@ -824,8 +824,9 @@ fn cli_wrap_and_unwrap_dek_dpapi_roundtrip_and_reject_invalid() {
         "expected wrap success: {}",
         String::from_utf8_lossy(&wrap_out.stderr)
     );
-    // Receipt stdout must never echo secret hex.
+    // Receipt stdout AND stderr must never echo secret hex.
     assert!(!String::from_utf8_lossy(&wrap_out.stdout).contains(&dek_hex));
+    assert!(!String::from_utf8_lossy(&wrap_out.stderr).contains(&dek_hex));
 
     let unwrap_out = std::process::Command::new(exe)
         .args([
@@ -841,22 +842,53 @@ fn cli_wrap_and_unwrap_dek_dpapi_roundtrip_and_reject_invalid() {
         String::from_utf8_lossy(&unwrap_out.stderr)
     );
     assert!(!String::from_utf8_lossy(&unwrap_out.stdout).contains(&dek_hex));
+    assert!(!String::from_utf8_lossy(&unwrap_out.stderr).contains(&dek_hex));
     assert_eq!(std::fs::read_to_string(&out_hex_path).unwrap(), dek_hex);
 
-    // Invalid hex rejected.
-    let bad_hex_path = dir.path().join("bad.hex");
-    std::fs::write(&bad_hex_path, "not-a-dek").unwrap();
-    let fail_wrap = std::process::Command::new(exe)
+    // Invalid hex, empty, whitespace-only, and UTF-8 BOM-prefixed inputs rejected with exit code 1.
+    for (name, bytes) in [
+        ("bad.hex", b"not-a-dek".to_vec()),
+        ("empty.hex", Vec::new()),
+        ("whitespace.hex", b"   \r\n\t  ".to_vec()),
+        (
+            "bom.hex",
+            [b"\xEF\xBB\xBF".as_slice(), dek_hex.as_bytes()].concat(),
+        ),
+    ] {
+        let bad_hex_path = dir.path().join(name);
+        std::fs::write(&bad_hex_path, bytes).unwrap();
+        let fail_wrap = std::process::Command::new(exe)
+            .args([
+                "--wrap-dek-dpapi",
+                bad_hex_path.to_str().unwrap(),
+                dir.path().join(format!("{name}.dpapi")).to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            fail_wrap.status.code(),
+            Some(1),
+            "expected exit code 1 for {name}, got {:?}",
+            fail_wrap.status.code()
+        );
+        assert!(!String::from_utf8_lossy(&fail_wrap.stdout).contains(&dek_hex));
+        assert!(!String::from_utf8_lossy(&fail_wrap.stderr).contains(&dek_hex));
+    }
+
+    // Same input and output path rejected with exit code 1 without overwriting input.
+    let same_fail = std::process::Command::new(exe)
         .args([
             "--wrap-dek-dpapi",
-            bad_hex_path.to_str().unwrap(),
-            dir.path().join("bad.dpapi").to_str().unwrap(),
+            in_hex_path.to_str().unwrap(),
+            in_hex_path.to_str().unwrap(),
         ])
         .output()
         .unwrap();
-    assert!(!fail_wrap.status.success());
+    assert_eq!(same_fail.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&same_fail.stderr).contains(&dek_hex));
+    assert_eq!(std::fs::read_to_string(&in_hex_path).unwrap(), dek_hex);
 
-    // Tampered DPAPI blob rejected.
+    // Tampered DPAPI blob rejected with exit code 1 and no secret leakage.
     let mut tampered = std::fs::read(&wrapped_path).unwrap();
     if let Some(last) = tampered.last_mut() {
         *last ^= 0xFF;
@@ -871,5 +903,187 @@ fn cli_wrap_and_unwrap_dek_dpapi_roundtrip_and_reject_invalid() {
         ])
         .output()
         .unwrap();
-    assert!(!fail_unwrap.status.success());
+    assert_eq!(fail_unwrap.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&fail_unwrap.stdout).contains(&dek_hex));
+    assert!(!String::from_utf8_lossy(&fail_unwrap.stderr).contains(&dek_hex));
+}
+
+#[test]
+fn cli_phase5_exit_codes_and_validation_rejections() {
+    let exe = env!("CARGO_BIN_EXE_thefactory-supervisor");
+    let dir = tempfile::tempdir().unwrap();
+
+    // CLI argument errors must exit with code 2.
+    for args in [
+        vec!["--validate-migration-state"],
+        vec!["--check-workspace-fence", "fence.json", "v4"],
+        vec!["--check-workspace-fence", "fence.json", "v4", "-1"],
+        vec!["--wrap-dek-dpapi", "only-one"],
+        vec!["--unwrap-dek-dpapi", "only-one"],
+    ] {
+        let out = std::process::Command::new(exe).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+    }
+
+    // Invalid UTF-16 surrogate CLI arg on Windows must exit with code 2 (no panic/101).
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        let bad_arg = std::ffi::OsString::from_wide(&[0xD800]);
+        let out = std::process::Command::new(exe)
+            .arg(bad_arg)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit code 2 for unpaired surrogate, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Explicit null, trailing dash, and committed epoch 0 must exit with code 1.
+    for (name, json) in [
+        (
+            "explicit-null.json",
+            serde_json::json!({
+                "schema_version": "1.0.0",
+                "installation_id": "inst-1",
+                "phase": "inventoried",
+                "consistency": "application_consistent",
+                "archive_manifest_sha256": "a".repeat(64),
+                "cutover_epoch": 0,
+                "cutover_committed_at": null,
+                "updated_at": "2027-01-02T08:00:00Z"
+            }),
+        ),
+        (
+            "trailing-dash.json",
+            serde_json::json!({
+                "schema_version": "1.0.0",
+                "installation_id": "inst-",
+                "phase": "inventoried",
+                "consistency": "application_consistent",
+                "archive_manifest_sha256": "a".repeat(64),
+                "cutover_epoch": 0,
+                "updated_at": "2027-01-02T08:00:00Z"
+            }),
+        ),
+        (
+            "committed-epoch-zero.json",
+            serde_json::json!({
+                "schema_version": "1.0.0",
+                "installation_id": "inst-1",
+                "phase": "committed",
+                "consistency": "application_consistent",
+                "archive_manifest_sha256": "a".repeat(64),
+                "cutover_epoch": 0,
+                "cutover_committed_at": "2027-01-02T08:01:00Z",
+                "updated_at": "2027-01-02T08:01:00Z"
+            }),
+        ),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, json.to_string()).unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--validate-migration-state", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "expected exit code 1 for {name}, got {:?}",
+            out.status.code()
+        );
+    }
+}
+
+#[test]
+fn cli_phase5_rejects_hardlinks_and_nested_junctions() {
+    let exe = env!("CARGO_BIN_EXE_thefactory-supervisor");
+    let dir = tempfile::tempdir().unwrap();
+
+    // Hardlink inputs must be rejected by --validate-migration-state and --check-workspace-fence.
+    let valid_state = dir.path().join("valid-state.json");
+    let valid_state_hardlink = dir.path().join("hard-state.json");
+    std::fs::write(
+        &valid_state,
+        serde_json::json!({
+            "schema_version": "1.0.0",
+            "installation_id": "inst-1",
+            "phase": "inventoried",
+            "consistency": "application_consistent",
+            "archive_manifest_sha256": "b".repeat(64),
+            "cutover_epoch": 0,
+            "updated_at": "2027-01-02T08:00:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::hard_link(&valid_state, &valid_state_hardlink).unwrap();
+    let hard_state_out = std::process::Command::new(exe)
+        .args([
+            "--validate-migration-state",
+            valid_state_hardlink.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(hard_state_out.status.code(), Some(1));
+
+    let valid_fence = dir.path().join("valid-fence.json");
+    let valid_fence_hardlink = dir.path().join("hard-fence.json");
+    std::fs::write(
+        &valid_fence,
+        serde_json::json!({
+            "workspace_id": "ws-1",
+            "owner": "v4",
+            "cutover_epoch": 2,
+            "acquired_at": "2027-01-02T08:05:00Z",
+            "archive_manifest_sha256": "e".repeat(64)
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::hard_link(&valid_fence, &valid_fence_hardlink).unwrap();
+    let hard_fence_out = std::process::Command::new(exe)
+        .args([
+            "--check-workspace-fence",
+            valid_fence_hardlink.to_str().unwrap(),
+            "v4",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(hard_fence_out.status.code(), Some(1));
+
+    // Nested NTFS junction path must be rejected with exit code 1.
+    #[cfg(windows)]
+    {
+        let real_dir = dir.path().join("real");
+        let nested_real = real_dir.join("sub");
+        let link_dir = dir.path().join("junc");
+        std::fs::create_dir_all(&nested_real).unwrap();
+        std::fs::copy(&valid_state, nested_real.join("state.json")).unwrap();
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/c",
+                "mklink",
+                "/J",
+                link_dir.to_str().unwrap(),
+                real_dir.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let junc_out = std::process::Command::new(exe)
+            .args([
+                "--validate-migration-state",
+                link_dir.join("sub").join("state.json").to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(junc_out.status.code(), Some(1));
+        let _ = std::fs::remove_dir(&link_dir);
+    }
 }

@@ -4,18 +4,33 @@
 //! `CRYPTPROTECT_LOCAL_MACHINE`, binding ciphertext to the current Windows user
 //! profile and application-specific entropy.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use runtime_core::sha256_hex;
 use thiserror::Error;
-use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
+use windows_sys::Win32::Foundation::{
+    GetLastError, LocalFree, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, GetFileInformationByHandle, GetFileType, BY_HANDLE_FILE_INFORMATION, CREATE_NEW,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_TYPE_DISK,
+};
 use zeroize::{Zeroize, Zeroizing};
+
+use crate::pipe::{current_user_sid_string, SYSTEM_SID};
+use crate::to_wide_null;
 
 static DPAPI_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -51,6 +66,10 @@ pub enum DpapiError {
     InputFileTooLarge { limit: u64 },
     #[error("symlink or reparse point rejected at `{0}`")]
     SymlinkOrReparsePoint(String),
+    #[error("hardlink rejected at `{0}` (link count > 1)")]
+    HardlinkRejected(String),
+    #[error("input and output paths must differ: `{0}`")]
+    SameInputAndOutputPath(String),
     #[error("expected regular file at `{0}`")]
     NotRegularFile(String),
     #[error("I/O error on `{path}`: {source}")]
@@ -229,7 +248,6 @@ fn is_reparse_point_or_symlink(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
         if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
             return true;
         }
@@ -255,66 +273,257 @@ fn reject_symlink_if_exists(path: &Path) -> Result<(), DpapiError> {
     }
 }
 
-fn read_capped_regular_bytes(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>, DpapiError> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            reject_symlink_if_exists(parent)?;
+fn reject_symlink_chain_if_exists(dir: &Path) -> Result<(), DpapiError> {
+    for ancestor in dir.ancestors() {
+        if ancestor.as_os_str().is_empty() || ancestor.parent().is_none() {
+            break;
         }
+        reject_symlink_if_exists(ancestor)?;
     }
-    let meta = fs::symlink_metadata(path).map_err(|source| DpapiError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    if is_reparse_point_or_symlink(&meta) {
-        return Err(DpapiError::SymlinkOrReparsePoint(
-            path.display().to_string(),
-        ));
-    }
-    if !meta.is_file() {
-        return Err(DpapiError::NotRegularFile(path.display().to_string()));
-    }
-    if meta.len() > limit {
-        return Err(DpapiError::InputFileTooLarge { limit });
-    }
+    Ok(())
+}
 
-    let file = fs::File::open(path).map_err(|source| DpapiError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let opened_meta = file.metadata().map_err(|source| DpapiError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    if !opened_meta.is_file() {
-        return Err(DpapiError::NotRegularFile(path.display().to_string()));
-    }
-    if opened_meta.len() > limit {
-        return Err(DpapiError::InputFileTooLarge { limit });
-    }
+fn open_regular_file_checked(path: &Path) -> Result<(File, u64), DpapiError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
 
-    let mut buf = Zeroizing::new(Vec::new());
-    let mut limited = file.take(limit.saturating_add(1));
-    limited
-        .read_to_end(&mut buf)
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
         .map_err(|source| DpapiError::Io {
             path: path.to_path_buf(),
             source,
         })?;
+
+    let handle = file.as_raw_handle();
+    // SAFETY: `handle` is a valid open Win32 file handle owned by `file`.
+    let file_type = unsafe { GetFileType(handle) };
+    if file_type != FILE_TYPE_DISK {
+        return Err(DpapiError::NotRegularFile(path.display().to_string()));
+    }
+
+    // SAFETY: `BY_HANDLE_FILE_INFORMATION` is a plain-old-data Win32 struct.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `handle` is valid and `info` is a writable output buffer.
+    let ok = unsafe { GetFileInformationByHandle(handle, &raw mut info) };
+    if ok == 0 {
+        // SAFETY: Reads thread last-error immediately after failed Win32 call.
+        let win32_error = unsafe { GetLastError() };
+        return Err(DpapiError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::from_raw_os_error(
+                i32::try_from(win32_error).unwrap_or(i32::MAX),
+            ),
+        });
+    }
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        return Err(DpapiError::SymlinkOrReparsePoint(
+            path.display().to_string(),
+        ));
+    }
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+        return Err(DpapiError::NotRegularFile(path.display().to_string()));
+    }
+    if info.nNumberOfLinks > 1 {
+        return Err(DpapiError::HardlinkRejected(path.display().to_string()));
+    }
+
+    let len = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+    Ok((file, len))
+}
+
+fn read_capped_into_fixed_zeroizing<R: Read>(
+    mut reader: R,
+    limit: u64,
+    path: &Path,
+) -> Result<Zeroizing<Vec<u8>>, DpapiError> {
+    let cap = usize::try_from(limit.saturating_add(1)).map_err(|_| DpapiError::InputTooLarge)?;
+    let mut buf = Zeroizing::new(Vec::with_capacity(cap));
+    let mut chunk = Zeroizing::new([0u8; 4096]);
+    loop {
+        let remaining = cap.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let to_read = remaining.min(chunk.len());
+        let slice = chunk.get_mut(..to_read).ok_or(DpapiError::InputTooLarge)?;
+        let n = match reader.read(slice) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(source) => {
+                return Err(DpapiError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
+        };
+        let read_slice = chunk.get(..n).ok_or(DpapiError::InputTooLarge)?;
+        buf.extend_from_slice(read_slice);
+    }
     if buf.len() as u64 > limit {
         return Err(DpapiError::InputFileTooLarge { limit });
     }
     Ok(buf)
 }
 
+pub(crate) fn read_capped_regular_bytes(
+    path: &Path,
+    limit: u64,
+) -> Result<Zeroizing<Vec<u8>>, DpapiError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            reject_symlink_chain_if_exists(parent)?;
+        }
+    }
+    let (file, opened_len) = open_regular_file_checked(path)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            reject_symlink_chain_if_exists(parent)?;
+        }
+    }
+    if opened_len > limit {
+        return Err(DpapiError::InputFileTooLarge { limit });
+    }
+
+    read_capped_into_fixed_zeroizing(file, limit, path)
+}
+
+fn format_random_tmp_name(file_name: &str, seq: u64) -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let mut h1 = RandomState::new().build_hasher();
+    h1.write_u64(seq);
+    let mut h2 = RandomState::new().build_hasher();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0u128, |d| d.as_nanos());
+    h2.write_u128(nanos);
+    let seed = format!(
+        "{}:{}:{}:{:016x}:{:016x}",
+        std::process::id(),
+        seq,
+        nanos,
+        h1.finish(),
+        h2.finish()
+    );
+    let digest = sha256_hex(seed.as_bytes());
+    let suffix = digest.get(..32).unwrap_or(&digest);
+    format!(".{file_name}.{suffix}.tmp")
+}
+
+struct SecurityDescriptorGuard(*mut std::ffi::c_void);
+
+impl Drop for SecurityDescriptorGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: Allocated by `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
+            unsafe {
+                LocalFree(self.0);
+            }
+        }
+    }
+}
+
+fn build_protected_user_file_sddl(user_sid: &str) -> String {
+    if user_sid == SYSTEM_SID {
+        "D:P(A;;FA;;;SY)(A;;FA;;;BA)".to_owned()
+    } else {
+        format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{user_sid})")
+    }
+}
+
+fn create_protected_new_file(path: &Path) -> Result<File, std::io::Error> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+
+    let user_sid =
+        current_user_sid_string().map_err(|err| std::io::Error::other(err.to_string()))?;
+    let sddl = build_protected_user_file_sddl(&user_sid);
+    let sddl_w = to_wide_null(&sddl);
+    let mut sd: *mut std::ffi::c_void = ptr::null_mut();
+    // SAFETY: `sddl_w` is null-terminated UTF-16; `sd` receives a `LocalAlloc` descriptor.
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl_w.as_ptr(),
+            SDDL_REVISION_1,
+            &raw mut sd,
+            ptr::null_mut(),
+        )
+    };
+    if ok == 0 || sd.is_null() {
+        // SAFETY: Reads thread last-error immediately after failed Win32 call.
+        let win32_error = unsafe { GetLastError() };
+        return Err(std::io::Error::from_raw_os_error(
+            i32::try_from(win32_error).unwrap_or(i32::MAX),
+        ));
+    }
+    let _sd_guard = SecurityDescriptorGuard(sd);
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: u32::try_from(std::mem::size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
+        lpSecurityDescriptor: sd,
+        bInheritHandle: 0,
+    };
+
+    let path_w: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `path_w` is null-terminated UTF-16 and `sa` points to a valid
+    // security descriptor kept alive by `_sd_guard` for the entire call.
+    // `CREATE_NEW` fails if the file already exists; share mode `0` prevents
+    // concurrent reads/writes; `D:P(...)` prevents inheriting broad ACLs.
+    let handle = unsafe {
+        CreateFileW(
+            path_w.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            &raw const sa,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        // SAFETY: Reads thread last-error immediately after failed Win32 call.
+        let win32_error = unsafe { GetLastError() };
+        return Err(std::io::Error::from_raw_os_error(
+            i32::try_from(win32_error).unwrap_or(i32::MAX),
+        ));
+    }
+    // SAFETY: `handle` is a newly created owned Win32 file handle.
+    Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+fn reject_same_input_and_output(in_path: &Path, out_path: &Path) -> Result<(), DpapiError> {
+    if in_path == out_path {
+        return Err(DpapiError::SameInputAndOutputPath(
+            in_path.display().to_string(),
+        ));
+    }
+    if let (Ok(in_canon), Ok(out_canon)) = (fs::canonicalize(in_path), fs::canonicalize(out_path)) {
+        if in_canon == out_canon {
+            return Err(DpapiError::SameInputAndOutputPath(
+                in_path.display().to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn write_bytes_atomic(out_path: &Path, bytes: &[u8]) -> Result<(), DpapiError> {
     let parent = out_path.parent().unwrap_or_else(|| Path::new("."));
     if !parent.as_os_str().is_empty() {
-        reject_symlink_if_exists(parent)?;
+        reject_symlink_chain_if_exists(parent)?;
         fs::create_dir_all(parent).map_err(|source| DpapiError::Io {
             path: parent.to_path_buf(),
             source,
         })?;
-        reject_symlink_if_exists(parent)?;
+        reject_symlink_chain_if_exists(parent)?;
     }
 
     match fs::symlink_metadata(out_path) {
@@ -342,14 +551,11 @@ fn write_bytes_atomic(out_path: &Path, bytes: &[u8]) -> Result<(), DpapiError> {
         .and_then(|n| n.to_str())
         .unwrap_or("dek.bin");
     let seq = DPAPI_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    let tmp_path = parent.join(format_random_tmp_name(file_name, seq));
 
     let mut created = false;
     let write_res = (|| -> Result<(), std::io::Error> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
+        let mut file = create_protected_new_file(&tmp_path)?;
         created = true;
         file.write_all(bytes)?;
         file.flush()?;
@@ -438,6 +644,7 @@ fn encode_bytes_lower_hex(bytes: &[u8]) -> Zeroizing<String> {
 /// Returns [`DpapiError`] on invalid key format, unsafe paths, size limits,
 /// DPAPI failure, or I/O error.
 pub fn wrap_dek_file_dpapi(in_hex_path: &Path, out_path: &Path) -> Result<usize, DpapiError> {
+    reject_same_input_and_output(in_hex_path, out_path)?;
     let raw_hex = read_capped_regular_bytes(in_hex_path, MAX_DEK_HEX_FILE_BYTES)?;
     let dek = decode_dek_hex(&raw_hex)?;
     let ciphertext = protect_current_user(dek.as_slice())?;
@@ -457,6 +664,7 @@ pub fn wrap_dek_file_dpapi(in_hex_path: &Path, out_path: &Path) -> Result<usize,
 /// Returns [`DpapiError`] on DPAPI failure, unexpected plaintext length, unsafe
 /// paths, size limits, or I/O error.
 pub fn unwrap_dek_file_dpapi(in_path: &Path, out_hex_path: &Path) -> Result<usize, DpapiError> {
+    reject_same_input_and_output(in_path, out_hex_path)?;
     let ciphertext = read_capped_regular_bytes(in_path, MAX_WRAPPED_DEK_BYTES)?;
     let plaintext = unprotect_current_user(&ciphertext)?;
     if plaintext.len() != DEK_BYTE_LEN {
@@ -562,6 +770,142 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn read_capped_preallocates_single_buffer_without_reallocation() {
+        let dummy = Path::new("dek.hex");
+        let expected_cap = usize::try_from(MAX_DEK_HEX_FILE_BYTES + 1).unwrap();
+        for len in [
+            DEK_HEX_LEN,
+            usize::try_from(MAX_DEK_HEX_FILE_BYTES).unwrap(),
+        ] {
+            let input = vec![b'a'; len];
+            let buf =
+                read_capped_into_fixed_zeroizing(input.as_slice(), MAX_DEK_HEX_FILE_BYTES, dummy)
+                    .unwrap();
+            assert_eq!(buf.len(), len);
+            assert_eq!(buf.capacity(), expected_cap);
+        }
+
+        let too_large = vec![b'a'; expected_cap];
+        assert!(matches!(
+            read_capped_into_fixed_zeroizing(too_large.as_slice(), MAX_DEK_HEX_FILE_BYTES, dummy),
+            Err(DpapiError::InputFileTooLarge {
+                limit: MAX_DEK_HEX_FILE_BYTES
+            })
+        ));
+    }
+
+    #[test]
+    fn wrap_and_unwrap_reject_same_input_and_output_and_hardlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let hex_path = dir.path().join("dek.hex");
+        let expected = synthetic_dek_hex(31);
+        fs::write(&hex_path, &expected).unwrap();
+
+        assert!(matches!(
+            wrap_dek_file_dpapi(&hex_path, &hex_path),
+            Err(DpapiError::SameInputAndOutputPath(_))
+        ));
+        assert_eq!(fs::read_to_string(&hex_path).unwrap(), expected);
+
+        let wrapped_path = dir.path().join("dek.dpapi");
+        wrap_dek_file_dpapi(&hex_path, &wrapped_path).unwrap();
+        let wrapped_before = fs::read(&wrapped_path).unwrap();
+        assert!(matches!(
+            unwrap_dek_file_dpapi(&wrapped_path, &wrapped_path),
+            Err(DpapiError::SameInputAndOutputPath(_))
+        ));
+        assert_eq!(fs::read(&wrapped_path).unwrap(), wrapped_before);
+
+        // Hardlink inputs must be rejected on both wrap and unwrap.
+        let hex_hardlink = dir.path().join("dek-hard.hex");
+        fs::hard_link(&hex_path, &hex_hardlink).unwrap();
+        assert!(matches!(
+            wrap_dek_file_dpapi(&hex_hardlink, &dir.path().join("hard.dpapi")),
+            Err(DpapiError::HardlinkRejected(_))
+        ));
+        assert!(matches!(
+            wrap_dek_file_dpapi(&hex_path, &dir.path().join("hard2.dpapi")),
+            Err(DpapiError::HardlinkRejected(_))
+        ));
+
+        let blob_hardlink = dir.path().join("dek-hard.dpapi");
+        fs::hard_link(&wrapped_path, &blob_hardlink).unwrap();
+        assert!(matches!(
+            unwrap_dek_file_dpapi(&blob_hardlink, &dir.path().join("hard-out.hex")),
+            Err(DpapiError::HardlinkRejected(_))
+        ));
+    }
+
+    #[test]
+    fn random_tmp_names_are_unpredictable_and_distinct() {
+        let a = format_random_tmp_name("dek.hex", 0);
+        let b = format_random_tmp_name("dek.hex", 1);
+        assert_ne!(a, b);
+        assert!(a.starts_with(".dek.hex."));
+        assert!(Path::new(&a)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp")));
+        let pid_suffix = format!(".{}.0.tmp", std::process::id());
+        assert!(!a.ends_with(&pid_suffix));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unwrap_writes_protected_current_user_dacl_ignoring_broad_parent_acl() {
+        let dir = tempfile::tempdir().unwrap();
+        let in_hex = dir.path().join("dek.hex");
+        let wrapped = dir.path().join("dek.dpapi");
+        let broad_dir = dir.path().join("broad");
+        let unwrapped = broad_dir.join("dek.out.hex");
+
+        fs::create_dir_all(&broad_dir).unwrap();
+        // Grant inherited read access to BUILTIN\Users (S-1-5-32-545) on parent dir.
+        let grant = std::process::Command::new("icacls")
+            .args([
+                broad_dir.to_str().unwrap(),
+                "/grant",
+                "*S-1-5-32-545:(OI)(CI)(R)",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            grant.status.success(),
+            "icacls failed: {}",
+            String::from_utf8_lossy(&grant.stderr)
+        );
+
+        let expected = synthetic_dek_hex(41);
+        fs::write(&in_hex, &expected).unwrap();
+        wrap_dek_file_dpapi(&in_hex, &wrapped).unwrap();
+        unwrap_dek_file_dpapi(&wrapped, &unwrapped).unwrap();
+
+        let my_sid = current_user_sid_string().unwrap();
+        let ps_script = format!(
+            "$acl = Get-Acl -LiteralPath '{}'; \
+             if (-not $acl.AreAccessRulesProtected) {{ exit 10 }}; \
+             $sids = @($acl.Access | ForEach-Object {{ $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }}); \
+             if ($sids -contains 'S-1-5-32-545') {{ exit 11 }}; \
+             if ($sids -contains 'S-1-1-0') {{ exit 12 }}; \
+             if ($sids -contains 'S-1-5-11') {{ exit 13 }}; \
+             if ($sids -notcontains 'S-1-5-18') {{ exit 14 }}; \
+             if ($sids -notcontains 'S-1-5-32-544') {{ exit 15 }}; \
+             if ($sids -notcontains '{}') {{ exit 16 }};",
+            unwrapped.display().to_string().replace('\'', "''"),
+            my_sid
+        );
+        let check = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps_script])
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "DACL check failed (code {:?}): {}",
+            check.status.code(),
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn wrap_and_unwrap_reject_ntfs_junction_paths() {
@@ -604,6 +948,40 @@ mod tests {
             unwrap_dek_file_dpapi(&real_blob, &link_dir.join("out.hex")),
             Err(DpapiError::SymlinkOrReparsePoint(_))
         ));
+
+        // Nested junction ancestor (`link\sub\file`) must also be rejected.
+        let nested_real = real_dir.join("sub");
+        let nested_link = link_dir.join("sub");
+        fs::create_dir_all(&nested_real).unwrap();
+        let nested_hex = nested_real.join("dek.hex");
+        let nested_blob = nested_real.join("dek.dpapi");
+        fs::write(&nested_hex, synthetic_dek_hex(37)).unwrap();
+        wrap_dek_file_dpapi(&nested_hex, &nested_blob).unwrap();
+
+        assert!(matches!(
+            wrap_dek_file_dpapi(&nested_link.join("dek.hex"), &real_blob),
+            Err(DpapiError::SymlinkOrReparsePoint(_))
+        ));
+        assert!(matches!(
+            wrap_dek_file_dpapi(&nested_hex, &nested_link.join("out.dpapi")),
+            Err(DpapiError::SymlinkOrReparsePoint(_))
+        ));
+        assert!(matches!(
+            unwrap_dek_file_dpapi(&nested_link.join("dek.dpapi"), &nested_real.join("out.hex")),
+            Err(DpapiError::SymlinkOrReparsePoint(_))
+        ));
+        assert!(matches!(
+            unwrap_dek_file_dpapi(&nested_blob, &nested_link.join("out.hex")),
+            Err(DpapiError::SymlinkOrReparsePoint(_))
+        ));
+
+        // Non-existent nested child under junction must fail before create_dir_all.
+        let uncreated_link = link_dir.join("should-not-exist");
+        assert!(matches!(
+            wrap_dek_file_dpapi(&real_hex, &uncreated_link.join("dek.dpapi")),
+            Err(DpapiError::SymlinkOrReparsePoint(_))
+        ));
+        assert!(!real_dir.join("should-not-exist").exists());
 
         let _ = fs::remove_dir(&link_dir);
     }

@@ -35,6 +35,37 @@ pub use whpx_probe::{
     validate_windows_path, PathValidationError,
 };
 
+/// Reads a regular UTF-8 file strictly capped at `limit` bytes, rejecting
+/// ancestor junctions/symlinks, reparse points, non-disk handles, directories,
+/// and hardlinks (`nNumberOfLinks > 1`) via a single checked Win32 handle.
+///
+/// # Errors
+///
+/// Returns [`runtime_core::MigrationStateError`] on any safety, size, UTF-8, or I/O failure.
+pub fn read_capped_utf8_strict(
+    path: &std::path::Path,
+    limit: u64,
+) -> Result<String, runtime_core::MigrationStateError> {
+    let bytes = dpapi::read_capped_regular_bytes(path, limit).map_err(|err| match err {
+        DpapiError::InputFileTooLarge { .. } | DpapiError::InputTooLarge => {
+            runtime_core::MigrationStateError::FileTooLarge
+        }
+        DpapiError::SymlinkOrReparsePoint(p) => {
+            runtime_core::MigrationStateError::SymlinkOrReparsePoint(p)
+        }
+        DpapiError::HardlinkRejected(p) => runtime_core::MigrationStateError::HardlinkRejected(p),
+        DpapiError::NotRegularFile(p) => runtime_core::MigrationStateError::NotRegularFile(p),
+        DpapiError::Io { source, .. } => runtime_core::MigrationStateError::Io(source),
+        other => runtime_core::MigrationStateError::Io(std::io::Error::other(other.to_string())),
+    })?;
+    String::from_utf8(bytes.to_vec()).map_err(|err| {
+        runtime_core::MigrationStateError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            err,
+        ))
+    })
+}
+
 /// Encodes a Rust string slice as a null-terminated UTF-16 vector for Win32 `*W` APIs.
 pub(crate) fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

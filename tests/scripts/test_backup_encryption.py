@@ -406,3 +406,287 @@ def test_mission_dek_registry_crypto_shred(tmp_path: Path) -> None:
     with pytest.raises(be.BackupEnvelopeError):
         be.decrypt_file_envelope(enc, out, kek=os.urandom(32))
     _assert_no_partial_or_tmp(tmp_path, out)
+
+
+def test_argon2_dos_upper_bounds_ratio_salt_and_error_wrapping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "dos.bin"
+    src.write_bytes(b"payload")
+    out = tmp_path / "dos.out"
+
+    def _make_enc(name: str, kdf_overrides: dict[str, object]) -> Path:
+        kdf = {
+            "algorithm": "argon2id",
+            "salt": base64.b64encode(b"\x01" * 16).decode("ascii"),
+            "memory_cost": be.MIN_ARGON2_MEMORY_KIB,
+            "iterations": be.MIN_ARGON2_ITERATIONS,
+            "lanes": be.MIN_ARGON2_LANES,
+            **kdf_overrides,
+        }
+        hdr = {
+            "artifact_name": "dos.bin",
+            "backup_ts": "t",
+            "base_nonce": base64.b64encode(b"\x00" * 12).decode("ascii"),
+            "chunk_size": 65536,
+            "installation_id": "i",
+            "kdf": kdf,
+            "key_id": "default",
+            "schema_version": be.ENVELOPE_SCHEMA_VERSION,
+            "wrap_nonce": base64.b64encode(b"\x02" * 12).decode("ascii"),
+            "wrapped_dek": base64.b64encode(b"\x03" * 48).decode("ascii"),
+        }
+        path = tmp_path / name
+        _write_envelope_parts(
+            path,
+            json.dumps(hdr, sort_keys=True, separators=(",", ":")).encode("utf-8"),
+            [],
+            b"",
+        )
+        return path
+
+    for idx, (overrides, match) in enumerate(
+        [
+            ({"memory_cost": be.MAX_ARGON2_MEMORY_KIB + 1}, "exceeds maximum"),
+            ({"iterations": be.MAX_ARGON2_ITERATIONS + 1}, "exceeds maximum"),
+            ({"lanes": be.MAX_ARGON2_LANES + 1}, "exceeds maximum"),
+            ({"salt": base64.b64encode(b"\x01" * 8).decode("ascii")}, "salt must be between"),
+            ({"salt": base64.b64encode(b"\x01" * 65).decode("ascii")}, "salt must be between"),
+        ]
+    ):
+        with pytest.raises(be.BackupEnvelopeError, match=match):
+            be.decrypt_file_envelope(_make_enc(f"dos_{idx}.enc", overrides), out, passphrase="pw")
+
+    # memory_cost < 8 * lanes check
+    monkeypatch.setattr(be, "MIN_ARGON2_MEMORY_KIB", 16)
+    with pytest.raises(be.BackupEnvelopeError, match="8 \\* lanes"):
+        be._validate_argon2_params(16, be.MIN_ARGON2_ITERATIONS, be.MIN_ARGON2_LANES)
+    monkeypatch.setattr(be, "MIN_ARGON2_MEMORY_KIB", 65536)
+
+    # Argon2id MemoryError / OverflowError / ValueError wrapped in BackupEnvelopeError
+    for exc_cls in (ValueError, OverflowError, MemoryError):
+        def _boom(*a: object, _e: type[Exception] = exc_cls, **kw: object) -> object:
+            raise _e("boom")
+
+        monkeypatch.setattr(be, "Argon2id", _boom)
+        with pytest.raises(be.BackupEnvelopeError, match="key derivation failed"):
+            be._derive_argon2_kek(
+                "secret-pw",
+                salt=b"\x01" * 16,
+                memory_cost=be.MIN_ARGON2_MEMORY_KIB,
+                iterations=be.MIN_ARGON2_ITERATIONS,
+                lanes=be.MIN_ARGON2_LANES,
+            )
+
+
+def test_chunk_size_upper_cap_and_passphrase_key_id_validation(tmp_path: Path) -> None:
+    src = tmp_path / "p.bin"
+    src.write_bytes(b"abc")
+    enc = tmp_path / "p.enc"
+    out = tmp_path / "p.out"
+
+    with pytest.raises(be.BackupEnvelopeError, match="whitespace"):
+        be.encrypt_file_envelope(
+            src, enc, installation_id="i", backup_ts="t", artifact_name="p.bin", passphrase="   \t"
+        )
+    for bad_key_id in ("bad id", "bad/id", "foo:bar", "mission:", "a" * 65, "../key"):
+        with pytest.raises(be.BackupEnvelopeError, match="invalid key_id"):
+            be.encrypt_file_envelope(
+                src, enc, installation_id="i", backup_ts="t", artifact_name="p.bin",
+                kek=os.urandom(32), key_id=bad_key_id,
+            )
+
+    hdr = {
+        "artifact_name": "p.bin",
+        "backup_ts": "t",
+        "base_nonce": base64.b64encode(b"\x00" * 12).decode("ascii"),
+        "chunk_size": be._MAX_CHUNK_SIZE + 1,
+        "installation_id": "i",
+        "kdf": {"algorithm": "raw_kek"},
+        "key_id": "default",
+        "schema_version": be.ENVELOPE_SCHEMA_VERSION,
+        "wrap_nonce": base64.b64encode(b"\x02" * 12).decode("ascii"),
+        "wrapped_dek": base64.b64encode(b"\x03" * 48).decode("ascii"),
+    }
+    bad_chunk = tmp_path / "big_chunk.enc"
+    _write_envelope_parts(
+        bad_chunk, json.dumps(hdr, sort_keys=True, separators=(",", ":")).encode("utf-8"), [], b""
+    )
+    with pytest.raises(be.BackupEnvelopeError, match="chunk_size"):
+        be.decrypt_file_envelope(bad_chunk, out, kek=os.urandom(32))
+
+
+def test_ancestor_symlink_hardlink_and_single_pass_decrypt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sub = tmp_path / "parent"
+    sub.mkdir()
+    src = sub / "f.bin"
+    src.write_bytes(b"hello world" * 100)
+    enc = sub / "f.enc"
+    out = sub / "f.out"
+    kek = os.urandom(32)
+
+    # Ancestor directory flagged as symlink/reparse point is rejected
+    real_check = be._is_reparse_or_symlink
+    monkeypatch.setattr(be, "_is_reparse_or_symlink", lambda p: p == sub)
+    with pytest.raises(be.BackupEnvelopeError, match="symlink or reparse"):
+        be.encrypt_file_envelope(
+            src, enc, installation_id="i", backup_ts="t", artifact_name="f.bin", kek=kek
+        )
+    monkeypatch.setattr(be, "_is_reparse_or_symlink", real_check)
+
+    # Hardlinked source file rejected
+    hardlink = sub / "f_link.bin"
+    os.link(src, hardlink)
+    try:
+        with pytest.raises(be.BackupEnvelopeError, match="hardlinked"):
+            be.encrypt_file_envelope(
+                hardlink, enc, installation_id="i", backup_ts="t", artifact_name="f.bin", kek=kek
+            )
+    finally:
+        hardlink.unlink(missing_ok=True)
+
+    # Single-pass decrypt does not reopen src path a second time
+    enc_meta = be.encrypt_file_envelope(
+        src, enc, installation_id="i", backup_ts="t", artifact_name="f.bin", kek=kek
+    )
+    open_calls: list[Path] = []
+    real_open = be._open_regular_readonly
+
+    def tracking_open(path: Path, *, label: str):
+        open_calls.append(path)
+        return real_open(path, label=label)
+
+    monkeypatch.setattr(be, "_open_regular_readonly", tracking_open)
+    dec_meta = be.decrypt_file_envelope(enc, out, kek=kek)
+    assert open_calls == [enc]
+    assert dec_meta["ciphertext_sha256"] == enc_meta["ciphertext_sha256"]
+    assert dec_meta["ciphertext_bytes"] == enc_meta["ciphertext_bytes"]
+
+
+def test_supervisor_dpapi_output_cap_and_stderr_redaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_sup = tmp_path / "sup.exe"
+    fake_sup.write_bytes(b"stub")
+
+    def fake_big_out(cmd: list[str], **kwargs: object) -> MagicMock:
+        Path(cmd[3]).write_bytes(b"A" * (be._MAX_DPAPI_OUTPUT_BYTES + 10))
+        return MagicMock(returncode=0, stderr=b"")
+
+    monkeypatch.setattr(be.subprocess, "run", fake_big_out)
+    with pytest.raises(be.BackupEnvelopeError, match="exceeds maximum size"):
+        be.dpapi_wrap_dek_via_supervisor(os.urandom(32), supervisor_path=fake_sup)
+
+    secret_hex = "ab" * 32
+    def fake_err(cmd: list[str], **kwargs: object) -> MagicMock:
+        return MagicMock(returncode=1, stderr=f"bad key\n{secret_hex}".encode("utf-8"))
+
+    monkeypatch.setattr(be.subprocess, "run", fake_err)
+    with pytest.raises(be.BackupEnvelopeError) as exc_info:
+        be.dpapi_wrap_dek_via_supervisor(os.urandom(32), supervisor_path=fake_sup)
+    assert secret_hex not in str(exc_info.value)
+    assert "<redacted>" in str(exc_info.value)
+
+
+def test_mission_registry_tenant_isolation_rollback_and_load_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    master = os.urandom(32)
+    store = tmp_path / "reg.json"
+    reg = be.MissionDekRegistry(master, store_path=store)
+
+    reg.get_or_create_dek("m1", tenant_id="tenant-a")
+    with pytest.raises(be.BackupEnvelopeError, match="tenant mismatch"):
+        reg.get_or_create_dek("m1", tenant_id="tenant-b")
+
+    # Persist failure does not mutate in-memory state on create or shred
+    def _fail_write(*a: object, **kw: object) -> None:
+        raise be.BackupEnvelopeError("disk full")
+
+    monkeypatch.setattr(reg, "_write_to", _fail_write)
+    with pytest.raises(be.BackupEnvelopeError, match="disk full"):
+        reg.get_or_create_dek("m2", tenant_id="tenant-a")
+    assert reg.get_dek("m2") is None
+
+    with pytest.raises(be.BackupEnvelopeError, match="disk full"):
+        reg.crypto_shred_mission("m1")
+    assert reg.is_shredded("m1") is False
+    assert reg.get_dek("m1") is not None
+
+    monkeypatch.undo()
+    assert reg.crypto_shred_mission("m1") is True
+    first_ts = json.loads(store.read_text(encoding="utf-8"))["shredded"]["m1"]
+    assert reg.crypto_shred_mission("m1") is False
+    second_ts = json.loads(store.read_text(encoding="utf-8"))["shredded"]["m1"]
+    assert second_ts == first_ts
+
+    # Load rejects overlap, bad entry shape, and oversized file
+    overlap = tmp_path / "overlap.json"
+    overlap.write_text(
+        json.dumps(
+            {
+                "schema_version": "mission_dek_registry.v1",
+                "entries": {"m1": {"tenant_id": "t", "key_id": "k", "nonce": "n", "wrapped_dek": "w"}},
+                "shredded": {"m1": "2027-01-01T00:00:00+00:00"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(be.BackupEnvelopeError, match="overlap"):
+        be.MissionDekRegistry.load(overlap, master)
+
+    bad_entry = tmp_path / "bad_entry.json"
+    bad_entry.write_text(
+        json.dumps(
+            {
+                "schema_version": "mission_dek_registry.v1",
+                "entries": {"m1": {"tenant_id": 123, "key_id": "k", "nonce": "n", "wrapped_dek": "w"}},
+                "shredded": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(be.BackupEnvelopeError, match="invalid entry field"):
+        be.MissionDekRegistry.load(bad_entry, master)
+
+    monkeypatch.setattr(be, "_MAX_REGISTRY_BYTES", 32)
+    with pytest.raises(be.BackupEnvelopeError, match="maximum allowed size"):
+        be.MissionDekRegistry.load(store, master)
+
+
+def test_base_exception_cleans_up_temp_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "src.bin"
+    src.write_bytes(b"secret")
+    enc = tmp_path / "dst.enc"
+    out = tmp_path / "dst.out"
+    kek = os.urandom(32)
+
+    def _interrupt(*a: object, **kw: object) -> None:
+        raise KeyboardInterrupt("stop")
+
+    monkeypatch.setattr(be, "_stream_encrypt_chunks", _interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        be.encrypt_file_envelope(
+            src, enc, installation_id="i", backup_ts="t", artifact_name="src.bin", kek=kek
+        )
+    _assert_no_partial_or_tmp(tmp_path, enc)
+
+    monkeypatch.undo()
+    be.encrypt_file_envelope(
+        src, enc, installation_id="i", backup_ts="t", artifact_name="src.bin", kek=kek
+    )
+    monkeypatch.setattr(be, "_decrypt_and_verify_stream", _interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        be.decrypt_file_envelope(enc, out, kek=kek)
+    _assert_no_partial_or_tmp(tmp_path, out)
+
+    reg_path = tmp_path / "reg_int.json"
+    reg = be.MissionDekRegistry(kek, store_path=reg_path)
+    monkeypatch.setattr(be.os, "replace", _interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        reg.save()
+    _assert_no_partial_or_tmp(tmp_path, reg_path)
