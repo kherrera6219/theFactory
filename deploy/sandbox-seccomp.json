@@ -130,7 +130,6 @@
         "inotify_init1",
         "inotify_rm_watch",
         "io_cancel",
-        "ioctl",
         "io_destroy",
         "io_getevents",
         "io_pgetevents",
@@ -405,31 +404,631 @@
       "names": [
         "ioctl"
       ],
-      "action": "SCMP_ACT_ERRNO",
-      "errnoRet": 1,
+      "action": "SCMP_ACT_ALLOW",
       "args": [
         {
           "index": 1,
-          "value": 21522,
-          "op": "SCMP_CMP_EQ"
+          "value": 16,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "Deny TIOCSTI (0x5412) terminal input injection while keeping normal ioctl allowed."
+      "comment": "Allow ioctl when bit 4 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
     },
     {
       "names": [
         "ioctl"
       ],
-      "action": "SCMP_ACT_ERRNO",
-      "errnoRet": 1,
+      "action": "SCMP_ACT_ALLOW",
       "args": [
         {
           "index": 1,
-          "value": 21532,
-          "op": "SCMP_CMP_EQ"
+          "value": 32,
+          "valueTwo": 32,
+          "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "Deny TIOCLINUX (0x541C) console selection/escape abuse while keeping normal ioctl allowed."
+      "comment": "Allow ioctl when bit 5 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 64,
+          "valueTwo": 64,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 6 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 128,
+          "valueTwo": 128,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 7 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 256,
+          "valueTwo": 256,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 8 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 512,
+          "valueTwo": 512,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 9 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 1024,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 10 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 2048,
+          "valueTwo": 2048,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 11 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4096,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 12 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 8192,
+          "valueTwo": 8192,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 13 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 16384,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 14 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 32768,
+          "valueTwo": 32768,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 15 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 65536,
+          "valueTwo": 65536,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 16 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 131072,
+          "valueTwo": 131072,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 17 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 262144,
+          "valueTwo": 262144,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 18 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 524288,
+          "valueTwo": 524288,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 19 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 1048576,
+          "valueTwo": 1048576,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 20 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 2097152,
+          "valueTwo": 2097152,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 21 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4194304,
+          "valueTwo": 4194304,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 22 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 8388608,
+          "valueTwo": 8388608,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 23 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 16777216,
+          "valueTwo": 16777216,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 24 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 33554432,
+          "valueTwo": 33554432,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 25 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 67108864,
+          "valueTwo": 67108864,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 26 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 134217728,
+          "valueTwo": 134217728,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 27 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 268435456,
+          "valueTwo": 268435456,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 28 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 536870912,
+          "valueTwo": 536870912,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 29 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 1073741824,
+          "valueTwo": 1073741824,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 30 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 2147483648,
+          "valueTwo": 2147483648,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl when bit 31 differs from 0x5410 (blocks TIOCSTI/TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21520,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5410 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21521,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5411 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21523,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5413 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21524,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5414 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21525,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5415 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21526,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5416 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21527,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5417 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21528,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5418 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21529,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x5419 (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21530,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x541a (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21531,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x541b (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21533,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x541d (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21534,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x541e (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 21535,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "Allow ioctl command 0x541f (32-bit masked; excludes 0x5412 TIOCSTI and 0x541c TIOCLINUX)."
     }
   ]
 }

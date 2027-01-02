@@ -88,6 +88,7 @@
         "properties": {
           "services": { "maxItems": 1 },
           "network": {
+            "not": { "required": ["subnet_cidr"] },
             "properties": {
               "mode": { "const": "zero_nics" },
               "default_gateway": { "const": false },
@@ -142,7 +143,7 @@
   "$defs": {
     "OpaqueId": {
       "type": "string",
-      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}[a-zA-Z0-9]$|^[a-zA-Z0-9]$",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$",
       "minLength": 1,
       "maxLength": 64
     },
@@ -154,7 +155,8 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 239,
-      "pattern": "^(?!/)(?!\\\\)(?![A-Za-z]:)(?!.*\\\\)(?!.*:)(?!.*\\.\\.)(?!.*//).+$"
+      "description": "Relative forward-slash path under the staging root. Allows double-dot substrings inside filenames (e.g. v1..v2.tar) while banning parent-traversal segments (..), trailing '/', backslashes, drive prefixes, and ':' (ADS).",
+      "pattern": "^(?!/)(?!\\\\)(?![A-Za-z]:)(?!.*\\\\)(?!.*:)(?!.*//)(?!.*/$)(?!(?:.*/)?\\.\\.(?:/|$)).+$"
     },
     "JobTopology": {
       "type": "string",
@@ -230,10 +232,12 @@
         "subnet_cidr": {
           "type": "string",
           "minLength": 7,
-          "maxLength": 43
+          "maxLength": 43,
+          "description": "Isolated internal vSwitch subnet (strict CIDR, prefix > 0, no host bits). Forbidden on single_service jobs. For multi_service jobs, this subnet sits inside RFC 1918 and deny_cidrs blocks all RFC 1918/private/link-local/IMDS/loopback/multicast traffic outside the job subnet per AUD-16."
         },
         "deny_cidrs": {
           "type": "array",
+          "description": "CIDR blocks (or bare IPs for /32 or /128) denied outside the job's own isolated subnet. Must cover (exact match or superset) all 13 canonical AUD-16 required blocks.",
           "items": {
             "type": "string",
             "minLength": 3,
@@ -243,11 +247,12 @@
         "dns_names": {
           "type": "array",
           "maxItems": 6,
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 63,
-            "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+            "maxLength": 253,
+            "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\\.(?:internal|local)|(?![0-9]+$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$"
           }
         }
       }
@@ -257,8 +262,13 @@
       "additionalProperties": false,
       "required": ["name", "memory_mb"],
       "properties": {
-        "name": { "$ref": "#/$defs/OpaqueId" },
-        "memory_mb": { "type": "integer", "minimum": 1, "maximum": 3072 },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "memory_mb": { "type": "integer", "minimum": 64, "maximum": 3072 },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
       }
     },

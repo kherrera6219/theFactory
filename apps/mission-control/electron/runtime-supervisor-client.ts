@@ -16,7 +16,7 @@ import type { RuntimeProbeResult } from "./runtime-provider";
 
 const INSTALLATION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const FRAME_HEADER_BYTES = 4;
-const MAX_TOTAL_FRAME_BYTES = FRAME_HEADER_BYTES + RUNTIME_MAX_FRAME_BYTES;
+const MAX_PROGRESS_FRAMES = 1024;
 const WIN32_PIPE_PREFIX = "\\\\.\\pipe\\";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
@@ -328,6 +328,7 @@ export async function sendSupervisorRequest(
     let expectedLength: number | null = null;
     let bodyBuf: Buffer | null = null;
     let bodyFilled = 0;
+    let progressFrameCount = 0;
     let socket: net.Socket | null = null;
 
     const finish = (
@@ -387,16 +388,6 @@ export async function sendSupervisorRequest(
     socket.on("data", (chunk: Buffer | string) => {
       if (settled) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf-8");
-      if (headerFilled + bodyFilled + buf.byteLength > MAX_TOTAL_FRAME_BYTES) {
-        finish({
-          ok: false,
-          error: new RuntimeSupervisorError(
-            "PAYLOAD_TOO_LARGE",
-            `Runtime IPC buffered bytes exceed max frame size ${MAX_TOTAL_FRAME_BYTES}.`,
-          ),
-        });
-        return;
-      }
 
       let offset = 0;
       while (offset < buf.byteLength && !settled) {
@@ -456,14 +447,10 @@ export async function sendSupervisorRequest(
           bodyBuf = null;
           bodyFilled = 0;
 
+          let validated: RuntimeResponse;
           try {
             const decoded = decodeRuntimeBody<unknown>(completeBody);
-            const validated = validateResponseVersion(decoded, expectedCorrelation);
-            if (validated.status === "progress") {
-              options?.onProgress?.(validated);
-              continue;
-            }
-            finish({ ok: true, value: validated });
+            validated = validateResponseVersion(decoded, expectedCorrelation);
           } catch (error) {
             finish({
               ok: false,
@@ -476,7 +463,25 @@ export async function sendSupervisorRequest(
                       { cause: error },
                     ),
             });
+            return;
           }
+
+          if (validated.status === "progress") {
+            progressFrameCount += 1;
+            if (progressFrameCount > MAX_PROGRESS_FRAMES) {
+              finish({
+                ok: false,
+                error: new RuntimeSupervisorError(
+                  "PAYLOAD_TOO_LARGE",
+                  `Runtime IPC progress frame count exceeded max ${MAX_PROGRESS_FRAMES}.`,
+                ),
+              });
+              return;
+            }
+            options?.onProgress?.(validated);
+            continue;
+          }
+          finish({ ok: true, value: validated });
         }
       }
     });
@@ -637,16 +642,19 @@ export function compareShadowProbe(
   }
 
   const snapshot = rustResponse.probe_snapshot;
-  if (!snapshot) {
+  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
     diffs.push("probe_snapshot missing in rust response");
     return { matched: false, diffs };
   }
 
   // Rust collect_probe_snapshot emits host virtualization recommendation:
   // "whpx" | "hcs" | "none" (NOT the TS configured backend kind).
-  if (!RUST_RECOMMENDED_BACKENDS.has(snapshot.recommended_backend)) {
+  if (
+    typeof snapshot.recommended_backend !== "string" ||
+    !RUST_RECOMMENDED_BACKENDS.has(snapshot.recommended_backend)
+  ) {
     diffs.push(
-      `recommended_backend invalid: rust=${snapshot.recommended_backend} (expected whpx|hcs|none)`,
+      `recommended_backend invalid: rust=${String(snapshot.recommended_backend)} (expected whpx|hcs|none)`,
     );
   } else if (typeof tsProbe.recommended_backend === "string") {
     if (snapshot.recommended_backend !== tsProbe.recommended_backend) {
@@ -670,7 +678,11 @@ export function compareShadowProbe(
 
   // Compare host virtualization capability separately from daemon readiness
   // (e.g. daemon-stopped / cli-missing / distro-missing do not imply no WHPX).
-  if (typeof tsProbe.whpx_available === "boolean") {
+  if (typeof snapshot.whpx_available !== "boolean") {
+    diffs.push(
+      `whpx_available invalid: rust=${String(snapshot.whpx_available)} (expected boolean)`,
+    );
+  } else if (typeof tsProbe.whpx_available === "boolean") {
     if (snapshot.whpx_available !== tsProbe.whpx_available) {
       diffs.push(
         `whpx_available mismatch: ts=${String(tsProbe.whpx_available)} rust=${String(snapshot.whpx_available)}`,
@@ -687,24 +699,23 @@ export function compareShadowProbe(
     snapshot.hcs_status !== "available"
   ) {
     diffs.push(
-      `whpx_available/hcs capability mismatch: ts=ready rust whpx_available=false hcs_status=${snapshot.hcs_status}`,
+      `whpx_available/hcs capability mismatch: ts=ready rust whpx_available=false hcs_status=${String(snapshot.hcs_status)}`,
     );
   }
 
-  if (typeof tsProbe.os_caption === "string") {
-    if (snapshot.os_caption !== tsProbe.os_caption) {
-      diffs.push(`os_caption mismatch: ts=${tsProbe.os_caption} rust=${snapshot.os_caption}`);
-    }
-  } else if (!snapshot.os_caption || snapshot.os_caption.trim().length === 0) {
+  if (typeof snapshot.os_caption !== "string" || snapshot.os_caption.trim().length === 0) {
     diffs.push("os_caption missing in rust probe_snapshot");
+  } else if (typeof tsProbe.os_caption === "string" && snapshot.os_caption !== tsProbe.os_caption) {
+    diffs.push(`os_caption mismatch: ts=${tsProbe.os_caption} rust=${snapshot.os_caption}`);
   }
 
-  if (typeof tsProbe.arch === "string") {
-    if (normalizeArch(snapshot.arch) !== normalizeArch(tsProbe.arch)) {
-      diffs.push(`arch mismatch: ts=${tsProbe.arch} rust=${snapshot.arch}`);
-    }
-  } else if (!snapshot.arch || snapshot.arch.trim().length === 0) {
+  if (typeof snapshot.arch !== "string" || snapshot.arch.trim().length === 0) {
     diffs.push("arch missing in rust probe_snapshot");
+  } else if (
+    typeof tsProbe.arch === "string" &&
+    normalizeArch(snapshot.arch) !== normalizeArch(tsProbe.arch)
+  ) {
+    diffs.push(`arch mismatch: ts=${tsProbe.arch} rust=${snapshot.arch}`);
   }
 
   return {

@@ -334,11 +334,14 @@ def test_seccomp_profile_is_default_deny_and_forbids_dangerous_syscalls() -> Non
     assert profile["errnoRet"] == 1
 
     allowed_names: set[str] = set()
+    unconditional_allowed: set[str] = set()
     clone_rules: list[dict] = []
     for rule in profile["syscalls"]:
         if rule.get("action") == "SCMP_ACT_ALLOW":
             names = rule.get("names") or []
             allowed_names.update(names)
+            if not rule.get("args"):
+                unconditional_allowed.update(names)
             if "clone" in names:
                 clone_rules.append(rule)
 
@@ -363,6 +366,112 @@ def test_seccomp_profile_is_default_deny_and_forbids_dangerous_syscalls() -> Non
         and "clone3" in (rule.get("names") or [])
         for rule in profile["syscalls"]
     )
+
+    # ioctl must use runc-safe single-arg SCMP_ACT_ALLOW masked rules blocking TIOCSTI & TIOCLINUX.
+    assert "ioctl" not in unconditional_allowed
+    assert not any(
+        rule.get("names") == ["ioctl"] and rule.get("action") == "SCMP_ACT_ERRNO"
+        for rule in profile["syscalls"]
+    )
+    ioctl_rules = [
+        rule
+        for rule in profile["syscalls"]
+        if rule.get("names") == ["ioctl"] and rule.get("action") == "SCMP_ACT_ALLOW"
+    ]
+    assert len(ioctl_rules) == 42
+    for rule in ioctl_rules:
+        args = rule.get("args") or []
+        assert len(args) == 1
+        assert args[0]["index"] == 1
+        assert args[0]["op"] == "SCMP_CMP_MASKED_EQ"
+        assert 0 <= args[0]["value"] <= 0xFFFFFFFF
+
+    def _eval_ioctl(cmd: int) -> bool:
+        return any(
+            (cmd & r["args"][0]["value"]) == r["args"][0]["valueTwo"] for r in ioctl_rules
+        )
+
+    for blocked in (0x5412, 0x541C, (1 << 32) | 0x5412, (1 << 32) | 0x541C):
+        assert _eval_ioctl(blocked) is False
+    for permitted in (
+        0,
+        0x5401,
+        0x5413,
+        0x541B,
+        0x123456789ABCDEF0,
+        *(0x5410 | n for n in range(16) if n not in (2, 12)),
+    ):
+        assert _eval_ioctl(permitted) is True
+
+
+def test_providers_and_adapters_do_not_leak_or_release_ambiguous_reservations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reserve_calls: list[str] = []
+    release_calls: list[str] = []
+    ambiguous_calls: list[str] = []
+
+    async def _fake_reserve(*_args, **_kwargs):
+        reserve_calls.append("reserve")
+        return True, "m-amb", "res-1"
+
+    async def _fake_release(mid: str, rid: str, **_kwargs):
+        release_calls.append(f"{mid}:{rid}")
+
+    async def _fake_ambiguous(mid: str, rid: str, **_kwargs):
+        ambiguous_calls.append(f"{mid}:{rid}")
+        return False
+
+    monkeypatch.setattr(providers, "_reserve_mission_spend_if_needed", _fake_reserve)
+    from orchestrator import llm_cost_ledger  # noqa: PLC0415
+
+    monkeypatch.setattr(llm_cost_ledger, "release_mission_spend_reservation", _fake_release)
+    monkeypatch.setattr(llm_cost_ledger, "mark_mission_spend_ambiguous", _fake_ambiguous)
+
+    # Unsupported backend must fail BEFORE reserving spend.
+    with pytest.raises(ValueError, match="Unsupported LLM provider"):
+        asyncio.run(
+            providers._call_provider(
+                provider="nonexistent-provider",
+                model="m",
+                prompt="hi",
+                call_context="unit",
+            )
+        )
+    assert reserve_calls == []
+
+    # CancelledError mid-flight must be marked ambiguous and NOT released when mark returns False.
+    async def _cancel_backend(*_a, **_k):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(providers._pkg(), "_call_openai", _cancel_backend)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            providers._call_provider(
+                provider="openai",
+                model="gpt-5.5",
+                prompt="hi",
+                call_context="unit",
+            )
+        )
+    assert ambiguous_calls == ["m-amb:res-1"]
+    assert release_calls == []
+
+    # adapters_base.ProviderAdapter.send handles CancelledError identically.
+    ambiguous_calls.clear()
+
+    class _CancelAdapter(adapters_base.ProviderAdapter):
+        async def _invoke(self, messages, **kwargs):  # noqa: ARG002
+            raise asyncio.CancelledError()
+
+    adapter = _CancelAdapter(model="gpt-5.5", provider="openai")
+    with (
+        patch.object(adapters_base, "is_circuit_open", return_value=False),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        asyncio.run(adapter.send([{"role": "user", "content": "hi"}]))
+    assert ambiguous_calls == ["m-amb:res-1"]
+    assert release_calls == []
 
 
 # ---------------------------------------------------------------------------

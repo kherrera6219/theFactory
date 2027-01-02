@@ -21,7 +21,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-DEFAULT_MANIFEST_PATH = Path("contracts/runtime/v1/service-manifest.company-lite.json")
+DEFAULT_MANIFEST_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "contracts"
+    / "runtime"
+    / "v1"
+    / "service-manifest.company-lite.json"
+)
 _SERVICE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}\Z")
 
 
@@ -37,11 +43,29 @@ def _validate_no_newlines(value: str, field_name: str) -> str:
     return value
 
 
-def _validate_scalar(value: Any, field_name: str, *, forbid_single_quote: bool = False) -> str:
+def _validate_scalar(
+    value: Any,
+    field_name: str,
+    *,
+    forbid_single_quote: bool = False,
+    forbid_whitespace_or_hash: bool = False,
+) -> str:
     text = _validate_no_newlines(str(value), field_name)
     if forbid_single_quote and "'" in text:
         raise ValueError(f"{field_name} must not contain single quotes")
+    if forbid_whitespace_or_hash and (
+        not text or "#" in text or any(ch.isspace() for ch in text)
+    ):
+        raise ValueError(f"{field_name} must not be empty or contain whitespace or '#'")
     return text
+
+
+def _validate_int_range(value: Any, field_name: str, lo: int, hi: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field_name} must be an integer, got {value!r}")
+    if not (lo <= value <= hi):
+        raise ValueError(f"{field_name} must be in [{lo}, {hi}], got {value}")
+    return value
 
 DEFAULT_MANIFEST: dict[str, Any] = {
     "profile": "company-lite",
@@ -111,17 +135,28 @@ def _render_redis_conf(manifest: dict[str, Any]) -> str:
     cfg = dict(DEFAULT_MANIFEST["redis"])
     if isinstance(manifest.get("redis"), dict):
         cfg.update(manifest["redis"])
-    bind = _validate_scalar(cfg["bind"], "redis.bind", forbid_single_quote=True)
-    maxmemory = _validate_scalar(cfg["maxmemory"], "redis.maxmemory", forbid_single_quote=True)
-    maxmemory_policy = _validate_scalar(
-        cfg["maxmemory_policy"], "redis.maxmemory_policy", forbid_single_quote=True
+    bind = _validate_scalar(
+        cfg["bind"], "redis.bind", forbid_single_quote=True, forbid_whitespace_or_hash=True
     )
+    maxmemory = _validate_scalar(
+        cfg["maxmemory"],
+        "redis.maxmemory",
+        forbid_single_quote=True,
+        forbid_whitespace_or_hash=True,
+    )
+    maxmemory_policy = _validate_scalar(
+        cfg["maxmemory_policy"],
+        "redis.maxmemory_policy",
+        forbid_single_quote=True,
+        forbid_whitespace_or_hash=True,
+    )
+    port = _validate_int_range(cfg["port"], "redis.port", 1, 65535)
     lines = [
         "# Generated deterministically by scripts/generate_service_configs.py",
         f"bind {bind}",
         f"maxmemory {maxmemory}",
         f"maxmemory-policy {maxmemory_policy}",
-        f"port {int(cfg['port'])}",
+        f"port {port}",
         "protected-mode yes",
         "save \"\"",
     ]
@@ -141,11 +176,15 @@ def _render_postgres_conf(manifest: dict[str, Any]) -> str:
     work_mem = _validate_scalar(
         cfg["work_mem"], "postgres.work_mem", forbid_single_quote=True
     )
+    max_connections = _validate_int_range(
+        cfg["max_connections"], "postgres.max_connections", 1, 10000
+    )
+    port = _validate_int_range(cfg["port"], "postgres.port", 1, 65535)
     lines = [
         "# Generated deterministically by scripts/generate_service_configs.py",
         f"listen_addresses = '{listen}'",
-        f"max_connections = {int(cfg['max_connections'])}",
-        f"port = {int(cfg['port'])}",
+        f"max_connections = {max_connections}",
+        f"port = {port}",
         f"shared_buffers = '{shared_buffers}'",
         f"work_mem = '{work_mem}'",
     ]
@@ -153,17 +192,27 @@ def _render_postgres_conf(manifest: dict[str, Any]) -> str:
 
 
 def _format_service_command(item: dict[str, Any], name: str) -> str:
-    explicit_cmd = str(item.get("command") or "").strip()
+    raw_cmd = item.get("command")
+    if raw_cmd is not None and not isinstance(raw_cmd, str):
+        raise ValueError(f"service[{name}].command must be a string")
+    explicit_cmd = (raw_cmd or "").strip()
     if explicit_cmd:
         return _validate_no_newlines(explicit_cmd, f"service[{name}].command")
-    executable = str(item.get("executable") or "").strip()
+    raw_exe = item.get("executable")
+    if raw_exe is not None and not isinstance(raw_exe, str):
+        raise ValueError(f"service[{name}].executable must be a string")
+    executable = (raw_exe or "").strip()
     if executable:
         _validate_no_newlines(executable, f"service[{name}].executable")
         raw_args = item.get("args")
         parts = [executable]
-        if isinstance(raw_args, list):
+        if raw_args is not None:
+            if not isinstance(raw_args, list):
+                raise ValueError(f"service[{name}].args must be a list")
             for arg in raw_args:
-                parts.append(_validate_no_newlines(str(arg), f"service[{name}].args"))
+                if not isinstance(arg, str):
+                    raise ValueError(f"service[{name}].args entries must be strings")
+                parts.append(_validate_no_newlines(arg, f"service[{name}].args"))
         return " ".join(shlex.quote(part) for part in parts)
     return f"exec {name}"
 
@@ -173,15 +222,24 @@ def _service_entries(manifest: dict[str, Any]) -> list[dict[str, str]]:
     if not isinstance(raw, list):
         raw = DEFAULT_MANIFEST["services"]
     entries: list[dict[str, str]] = []
+    seen: set[str] = set()
     for item in raw:
         if isinstance(item, str):
             name = _validate_service_name(item)
+            if name in seen:
+                raise ValueError(f"duplicate service name: {name!r}")
+            seen.add(name)
             entries.append({"name": name, "command": f"exec {name}"})
         elif isinstance(item, dict):
+            if item.get("enabled") is False:
+                continue
             raw_name = item.get("name")
             if not isinstance(raw_name, str):
                 raise ValueError(f"invalid service name: {raw_name!r}")
             name = _validate_service_name(raw_name)
+            if name in seen:
+                raise ValueError(f"duplicate service name: {name!r}")
+            seen.add(name)
             entries.append({"name": name, "command": _format_service_command(item, name)})
     entries.sort(key=lambda entry: entry["name"])
     return entries

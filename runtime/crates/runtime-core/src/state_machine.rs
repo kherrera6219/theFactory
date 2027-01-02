@@ -289,6 +289,14 @@ impl RuntimeStateMachine {
         fencing_epoch: u64,
         p: &crate::protocol::RepairPayload,
     ) -> StateTransition {
+        if self.state == RuntimeState::Uninstalled {
+            return self.error_transition(
+                request_id.to_owned(),
+                ErrorCode::PolicyDenied,
+                false,
+                vec!["cannot repair an uninstalled runtime".to_owned()],
+            );
+        }
         if let Some(ref supplied) = p.manifest_sha256 {
             if let Err(code) = self.verify_manifest_digest(Some(supplied)) {
                 return self.error_transition(
@@ -857,6 +865,45 @@ mod tests {
             sm.handle_request(&stop_new, true).response.error_code,
             ErrorCode::PolicyDenied
         );
+    }
+
+    #[test]
+    fn rejects_repair_when_uninstalled() {
+        let mut sm = RuntimeStateMachine::new("inst-alpha");
+        sm.set_expected_manifest_sha256(Some(good_digest()));
+        let remove = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-1",
+            5_000,
+            1,
+            &RequestPayload::Remove(crate::protocol::RemovePayload {
+                confirm_installation_id: "inst-alpha".to_owned(),
+                delete_user_data: false,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&remove, true).response.error_code,
+            ErrorCode::None
+        );
+        assert_eq!(sm.state(), RuntimeState::Uninstalled);
+
+        let repair = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-2",
+            5_000,
+            2,
+            &RequestPayload::Repair(crate::protocol::RepairPayload {
+                repair_target: crate::protocol::RepairTarget::ServiceState,
+                manifest_sha256: Some(good_digest()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&repair, true).response.error_code,
+            ErrorCode::PolicyDenied
+        );
+        assert_eq!(sm.state(), RuntimeState::Uninstalled);
     }
 
     #[test]

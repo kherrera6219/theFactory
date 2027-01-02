@@ -67,9 +67,13 @@ def test_deploy_seccomp_profile_is_valid_docker_profile_with_denylist() -> None:
     assert "SCMP_ARCH_AARCH64" in arches
 
     allowed: set[str] = set()
+    unconditional_allowed: set[str] = set()
     for rule in data["syscalls"]:
         if rule.get("action") == "SCMP_ACT_ALLOW":
-            allowed.update(rule.get("names", []))
+            names = rule.get("names", [])
+            allowed.update(names)
+            if not rule.get("args"):
+                unconditional_allowed.update(names)
 
     leaked = REQUIRED_BLOCKED_SYSCALLS & allowed
     assert not leaked, f"Required blocked syscalls must not be allowed: {sorted(leaked)}"
@@ -88,21 +92,56 @@ def test_deploy_seccomp_profile_is_valid_docker_profile_with_denylist() -> None:
     assert clone_rules[0]["args"][0]["value"] == 2114060416
     assert "CLONE_NEWTIME" in clone_rules[0].get("comment", "")
 
-    # Phase 04.3: normal ioctl remains allowed while TIOCSTI (21522) and TIOCLINUX (21532)
-    # are explicitly denied via SCMP_ACT_ERRNO (errnoRet=1).
-    assert "ioctl" in allowed
-    ioctl_denies = {
-        rule["args"][0]["value"]: rule
+    # Phase 04.3 / QA34 fix: ioctl must NOT be unconditionally allowed or use SCMP_ACT_ERRNO
+    # (runc silently drops SCMP_ACT_ERRNO ioctl rules and ORs multi-arg rules).
+    assert "ioctl" not in unconditional_allowed
+    assert not any(
+        rule.get("names") == ["ioctl"] and rule.get("action") == "SCMP_ACT_ERRNO"
         for rule in data["syscalls"]
-        if rule.get("names") == ["ioctl"] and rule.get("action") == "SCMP_ACT_ERRNO"
-    }
-    assert set(ioctl_denies) == {21522, 21532}
-    for code, rule in ioctl_denies.items():
-        assert rule["errnoRet"] == 1
-        arg = rule["args"][0]
+    )
+    ioctl_allow_rules = [
+        rule
+        for rule in data["syscalls"]
+        if rule.get("names") == ["ioctl"] and rule.get("action") == "SCMP_ACT_ALLOW"
+    ]
+    assert len(ioctl_allow_rules) == 42  # 28 high-bit rules + 14 low-nibble rules
+    for rule in ioctl_allow_rules:
+        args = rule.get("args") or []
+        assert len(args) == 1, "Every ioctl rule must be single-arg to prevent runc OR-bypass"
+        arg = args[0]
         assert arg["index"] == 1
-        assert arg["op"] == "SCMP_CMP_EQ"
-        assert arg["value"] == code
+        assert arg["op"] == "SCMP_CMP_MASKED_EQ"
+        assert 0 <= arg["value"] <= 0xFFFFFFFF
+
+    def _eval_ioctl(cmd: int) -> bool:
+        for rule in ioctl_allow_rules:
+            arg = rule["args"][0]
+            if (cmd & arg["value"]) == arg["valueTwo"]:
+                return True
+        return False
+
+    # Denied (TIOCSTI 0x5412, TIOCLINUX 0x541C, including upper 32-bit variants).
+    for denied in (
+        0x5412,
+        0x541C,
+        (1 << 32) | 0x5412,
+        (1 << 32) | 0x541C,
+        (0xDEADBEEF << 32) | 0x5412,
+        (0xDEADBEEF << 32) | 0x541C,
+    ):
+        assert _eval_ioctl(denied) is False, f"ioctl 0x{denied:x} must be denied"
+
+    # Allowed (common ttys/sockets, 0, all other 0x5410..0x541F, and 64-bit cmds).
+    for ok_cmd in (
+        0,
+        0x5401,  # TCGETS
+        0x5413,  # TIOCGWINSZ
+        0x541B,  # FIONREAD
+        (1 << 32) | 0x5413,
+        0xCAFEBABE12345678,
+        *(0x5410 | n for n in range(16) if n not in (2, 12)),
+    ):
+        assert _eval_ioctl(ok_cmd) is True, f"ioctl 0x{ok_cmd:x} must be allowed"
 
 
 def test_sandbox_security_flags_remain_unmodified_and_complete() -> None:

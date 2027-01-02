@@ -98,6 +98,25 @@ def _is_valid_host(host: str | None) -> bool:
     return not any(ch.isspace() or ord(ch) < 32 for ch in host)
 
 
+def _parse_otlp_url_with_scheme(raw: str) -> tuple[str, int] | None:
+    try:
+        parsed = urlparse(raw)
+        explicit_port = parsed.port
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in _VALID_OTLP_SCHEMES:
+        return None
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return None
+    host = parsed.hostname
+    if not _is_valid_host(host):
+        return None
+    default_port = 443 if scheme == "https" else 80
+    port = _valid_port(explicit_port if explicit_port is not None else default_port)
+    return (host, port) if host and port is not None else None
+
+
 def parse_otlp_host_port(endpoint: str | None) -> tuple[str, int] | None:
     """Parse an OTLP endpoint URL or ``host[:port]`` into ``(host, port)``.
 
@@ -110,23 +129,7 @@ def parse_otlp_host_port(endpoint: str | None) -> tuple[str, int] | None:
         return None
 
     if "://" in raw:
-        try:
-            parsed = urlparse(raw)
-        except ValueError:
-            return None
-        scheme = parsed.scheme.lower()
-        if scheme not in _VALID_OTLP_SCHEMES:
-            return None
-        host = parsed.hostname
-        if not _is_valid_host(host):
-            return None
-        try:
-            explicit_port = parsed.port
-        except ValueError:
-            return None
-        default_port = 443 if scheme == "https" else 80
-        port = _valid_port(explicit_port if explicit_port is not None else default_port)
-        return (host, port) if host and port is not None else None
+        return _parse_otlp_url_with_scheme(raw)
 
     if any(ch in raw for ch in ("/", "\\", "?", "#", "@")):
         return None

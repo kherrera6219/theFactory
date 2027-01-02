@@ -3,19 +3,22 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::protocol::is_valid_installation_id;
 
+static REGISTRY_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 /// Hard per-pipe output cap (4 MiB), matching `sandbox_exec.py:98`.
 pub const MAX_JOB_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 
-/// Truncation marker appended when job output exceeds `limit`, matching
-/// `sandbox_exec.py:100`.
+/// Truncation marker appended *after* `limit` prefix bytes when job output
+/// exceeds `limit`, matching `sandbox_exec.py:100`.
 pub const JOB_OUTPUT_TRUNCATION_MARKER: &[u8] = b"\n[sandbox output truncated at 4 MiB]\n";
 
 /// Maximum permitted serialized registry JSON size (4 MiB).
@@ -25,8 +28,9 @@ pub const MAX_REGISTRY_FILE_BYTES: u64 = 4 * 1024 * 1024;
 pub const JOB_REGISTRY_FILENAME: &str = "job-vm-registry.json";
 
 /// Allowed extensions for orphan job artifact files removed directly under
-/// `staging_root`.
-const ORPHAN_FILE_SUFFIXES: &[&str] = &[".state.json", ".json", ".vhdx", ".avhdx"];
+/// `staging_root`. Deliberately excludes bare `.json` so files like
+/// `job-config.json` or `job-descriptor.json` are never deleted.
+const ORPHAN_FILE_SUFFIXES: &[&str] = &[".state.json", ".vhdx", ".avhdx"];
 
 /// Lifecycle state of one ephemeral job VM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -104,8 +108,11 @@ pub enum JobLifecycleError {
     Io(#[from] std::io::Error),
 }
 
-/// Truncates a single job stdout/stderr byte stream to at most `limit` bytes,
+/// Truncates a single job stdout/stderr byte stream to a `limit`-byte prefix,
 /// appending [`JOB_OUTPUT_TRUNCATION_MARKER`] when truncation occurs.
+///
+/// Matches `sandbox_exec.py` parity: truncated output has total length
+/// `limit + JOB_OUTPUT_TRUNCATION_MARKER.len()`.
 #[must_use]
 pub fn truncate_job_stream(bytes: &[u8], limit: usize) -> (Vec<u8>, bool) {
     if bytes.len() <= limit {
@@ -231,7 +238,8 @@ impl JobVmRegistry {
         self.jobs.values()
     }
 
-    /// Persists the registry atomically via temp-file write, `sync_all`, and rename.
+    /// Persists the registry atomically via unique temp-file creation
+    /// (`create_new(true)`), `sync_all`, and rename.
     ///
     /// # Errors
     ///
@@ -246,14 +254,16 @@ impl JobVmRegistry {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(JOB_REGISTRY_FILENAME);
-        let tmp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+        let seq = REGISTRY_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
 
+        let mut created = false;
         let write_result = (|| -> Result<(), std::io::Error> {
             let mut file = OpenOptions::new()
                 .write(true)
-                .create(true)
-                .truncate(true)
+                .create_new(true)
                 .open(&tmp_path)?;
+            created = true;
             file.write_all(&json)?;
             file.flush()?;
             file.sync_all()?;
@@ -263,7 +273,9 @@ impl JobVmRegistry {
         })();
 
         if let Err(err) = write_result {
-            let _ = fs::remove_file(&tmp_path);
+            if created {
+                let _ = fs::remove_file(&tmp_path);
+            }
             return Err(JobLifecycleError::Io(err));
         }
         Ok(())
@@ -273,17 +285,29 @@ impl JobVmRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`JobLifecycleError`] if the file is oversized, invalid JSON, or
-    /// contains invalid identifiers.
+    /// Returns [`JobLifecycleError`] if the file is not a regular file, is a
+    /// symlink/reparse point, is oversized, invalid JSON, or contains invalid
+    /// identifiers or tampered `staging_dir`.
     pub fn load(path: &Path) -> Result<Self, JobLifecycleError> {
         let meta = fs::symlink_metadata(path)?;
-        if meta.file_type().is_symlink() {
+        if is_reparse_point_or_symlink(&meta) {
             return Err(JobLifecycleError::SymlinkEscape(path.display().to_string()));
+        }
+        if !meta.is_file() {
+            return Err(JobLifecycleError::ContainmentViolation(
+                path.display().to_string(),
+            ));
         }
         if meta.len() > MAX_REGISTRY_FILE_BYTES {
             return Err(JobLifecycleError::RegistryTooLarge);
         }
-        let raw = fs::read_to_string(path)?;
+        let file = fs::File::open(path)?;
+        let mut raw = String::new();
+        let mut limited = file.take(MAX_REGISTRY_FILE_BYTES.saturating_add(1));
+        limited.read_to_string(&mut raw)?;
+        if raw.len() as u64 > MAX_REGISTRY_FILE_BYTES {
+            return Err(JobLifecycleError::RegistryTooLarge);
+        }
         let registry: Self = serde_json::from_str(&raw)?;
         for (key, rec) in &registry.jobs {
             if key != &rec.job_id || !is_valid_installation_id(&rec.job_id) {
@@ -304,6 +328,12 @@ impl JobVmRegistry {
                     value: rec.installation_id.clone(),
                 });
             }
+            let expected_staging_dir = format!("job-{}", rec.job_id);
+            if rec.staging_dir != expected_staging_dir {
+                return Err(JobLifecycleError::ContainmentViolation(
+                    rec.staging_dir.clone(),
+                ));
+            }
         }
         Ok(registry)
     }
@@ -322,10 +352,34 @@ impl JobVmRegistry {
     }
 }
 
+fn is_reparse_point_or_symlink(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_valid_job_dir_name(name: &str) -> bool {
     let Some(id) = name.strip_prefix("job-") else {
         return false;
     };
+    if ORPHAN_FILE_SUFFIXES
+        .iter()
+        .any(|suffix| id.ends_with(suffix))
+        || std::path::Path::new(id)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        return false;
+    }
     is_valid_installation_id(id)
 }
 
@@ -343,7 +397,7 @@ fn is_valid_job_artifact_file_name(name: &str) -> bool {
 
 fn verify_tree_no_symlinks(dir: &Path, canon_root: &Path) -> Result<(), JobLifecycleError> {
     let meta = fs::symlink_metadata(dir)?;
-    if meta.file_type().is_symlink() {
+    if is_reparse_point_or_symlink(&meta) {
         return Err(JobLifecycleError::SymlinkEscape(dir.display().to_string()));
     }
     let canon_dir = fs::canonicalize(dir)?;
@@ -356,7 +410,7 @@ fn verify_tree_no_symlinks(dir: &Path, canon_root: &Path) -> Result<(), JobLifec
         let entry = entry?;
         let path = entry.path();
         let entry_meta = fs::symlink_metadata(&path)?;
-        if entry_meta.file_type().is_symlink() {
+        if is_reparse_point_or_symlink(&entry_meta) {
             return Err(JobLifecycleError::SymlinkEscape(path.display().to_string()));
         }
         if entry_meta.is_dir() {
@@ -369,9 +423,10 @@ fn verify_tree_no_symlinks(dir: &Path, canon_root: &Path) -> Result<(), JobLifec
 /// Crash-safe reconciliation of orphaned `job-*` staging directories, virtual
 /// disks, and state files inside `staging_root`.
 ///
-/// Validates containment and refuses to traverse or delete symlinks. Updates
-/// `job-vm-registry.json` (if present) by transitioning all non-destroyed jobs
-/// through `Orphaned` -> `Destroyed`.
+/// Pre-validates all entries and the registry (if present) for containment and
+/// refuses to traverse or delete symlinks/reparse points BEFORE deleting any
+/// file or directory. Updates `job-vm-registry.json` by transitioning all
+/// non-destroyed jobs through `Orphaned` -> `Destroyed`.
 ///
 /// # Errors
 ///
@@ -386,7 +441,7 @@ pub fn reconcile_orphan_jobs(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(report),
         Err(err) => return Err(JobLifecycleError::Io(err)),
     };
-    if root_meta.file_type().is_symlink() {
+    if is_reparse_point_or_symlink(&root_meta) {
         return Err(JobLifecycleError::SymlinkEscape(
             staging_root.display().to_string(),
         ));
@@ -404,6 +459,9 @@ pub fn reconcile_orphan_jobs(
     }
     entries.sort_by_key(std::fs::DirEntry::file_name);
 
+    // Phase 1: validate ALL entries (and registry) BEFORE deleting anything.
+    let mut dirs_to_remove: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let mut files_to_remove: Vec<(String, std::path::PathBuf)> = Vec::new();
     for entry in entries {
         let name_os = entry.file_name();
         let Some(name) = name_os.to_str() else {
@@ -417,20 +475,20 @@ pub fn reconcile_orphan_jobs(
         }
         let path = entry.path();
         let meta = fs::symlink_metadata(&path)?;
+        let is_link = is_reparse_point_or_symlink(&meta);
 
-        if meta.is_dir() || (meta.file_type().is_symlink() && is_valid_job_dir_name(name)) {
+        if meta.is_dir() || (is_link && is_valid_job_dir_name(name)) {
             if !is_valid_job_dir_name(name) {
                 report.skipped_entries.push(name.to_owned());
                 continue;
             }
-            if meta.file_type().is_symlink() {
+            if is_link {
                 return Err(JobLifecycleError::SymlinkEscape(path.display().to_string()));
             }
             verify_tree_no_symlinks(&path, &canon_root)?;
-            fs::remove_dir_all(&path)?;
-            report.removed_dirs.push(name.to_owned());
+            dirs_to_remove.push((name.to_owned(), path));
         } else if is_valid_job_artifact_file_name(name) {
-            if meta.file_type().is_symlink() {
+            if is_link {
                 return Err(JobLifecycleError::SymlinkEscape(path.display().to_string()));
             }
             let canon_file = fs::canonicalize(&path)?;
@@ -440,8 +498,7 @@ pub fn reconcile_orphan_jobs(
                 ));
             }
             if meta.is_file() {
-                fs::remove_file(&path)?;
-                report.removed_files.push(name.to_owned());
+                files_to_remove.push((name.to_owned(), path));
             } else {
                 report.skipped_entries.push(name.to_owned());
             }
@@ -451,8 +508,23 @@ pub fn reconcile_orphan_jobs(
     }
 
     let registry_path = staging_root.join(JOB_REGISTRY_FILENAME);
-    if fs::symlink_metadata(&registry_path).is_ok() {
-        let mut registry = JobVmRegistry::load(&registry_path)?;
+    let loaded_registry = if fs::symlink_metadata(&registry_path).is_ok() {
+        Some(JobVmRegistry::load(&registry_path)?)
+    } else {
+        None
+    };
+
+    // Phase 2: all validation passed; perform deletions and registry update.
+    for (name, path) in dirs_to_remove {
+        fs::remove_dir_all(&path)?;
+        report.removed_dirs.push(name);
+    }
+    for (name, path) in files_to_remove {
+        fs::remove_file(&path)?;
+        report.removed_files.push(name);
+    }
+
+    if let Some(mut registry) = loaded_registry {
         let active_ids: Vec<(String, JobVmState)> = registry
             .records()
             .filter(|rec| rec.state != JobVmState::Destroyed)
@@ -566,6 +638,92 @@ mod tests {
             reloaded.get("alpha-1").unwrap().state,
             JobVmState::Destroyed
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reconcile_preserves_job_config_json_and_non_matching_dirs_and_is_atomic_on_error() {
+        let dir = fresh_dir("reconcile-atomic");
+        fs::create_dir_all(dir.join("job-a")).unwrap();
+        fs::create_dir_all(dir.join("job-foo.vhdx")).unwrap();
+        fs::write(dir.join("job-config.json"), b"{}").unwrap();
+        // Put invalid registry JSON so pre-validation fails BEFORE deleting `job-a`.
+        fs::write(dir.join(JOB_REGISTRY_FILENAME), b"{bad json").unwrap();
+
+        assert!(reconcile_orphan_jobs(&dir).is_err());
+        assert!(
+            dir.join("job-a").exists(),
+            "atomic pre-validation must preserve job-a when registry validation fails"
+        );
+        assert!(dir.join("job-config.json").exists());
+        assert!(dir.join("job-foo.vhdx").exists());
+
+        // Fix registry and verify job-config.json and dir job-foo.vhdx are still preserved.
+        fs::remove_file(dir.join(JOB_REGISTRY_FILENAME)).unwrap();
+        let report = reconcile_orphan_jobs(&dir).unwrap();
+        assert_eq!(report.removed_dirs, vec!["job-a"]);
+        assert!(dir.join("job-config.json").exists());
+        assert!(dir.join("job-foo.vhdx").exists());
+        assert!(report
+            .skipped_entries
+            .contains(&"job-config.json".to_owned()));
+        assert!(report.skipped_entries.contains(&"job-foo.vhdx".to_owned()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_rejects_tampered_staging_dir_and_directory_path() {
+        let dir = fresh_dir("load-validate");
+        assert!(matches!(
+            JobVmRegistry::load(&dir),
+            Err(JobLifecycleError::ContainmentViolation(_))
+        ));
+
+        let tampered_path = dir.join(JOB_REGISTRY_FILENAME);
+        let tampered = serde_json::json!({
+            "jobs": {
+                "j1": {
+                    "job_id": "j1",
+                    "workspace_id": "ws1",
+                    "installation_id": "inst1",
+                    "state": "staged",
+                    "staging_dir": "../../etc",
+                    "updated_unix_ms": 1
+                }
+            }
+        });
+        fs::write(&tampered_path, tampered.to_string()).unwrap();
+        assert!(matches!(
+            JobVmRegistry::load(&tampered_path),
+            Err(JobLifecycleError::ContainmentViolation(_))
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_save_atomic_succeeds_without_temp_collision() {
+        let dir = fresh_dir("concurrent-save");
+        let path = dir.join(JOB_REGISTRY_FILENAME);
+        let mut reg1 = JobVmRegistry::new();
+        reg1.register_staged("j1", "ws1", "inst1", 10).unwrap();
+        let mut reg2 = JobVmRegistry::new();
+        reg2.register_staged("j2", "ws1", "inst1", 20).unwrap();
+
+        let p1 = path.clone();
+        let p2 = path.clone();
+        let t1 = std::thread::spawn(move || {
+            for _ in 0..10 {
+                let _ = reg1.save_atomic(&p1);
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            for _ in 0..10 {
+                let _ = reg2.save_atomic(&p2);
+            }
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+        assert!(JobVmRegistry::load(&path).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 }

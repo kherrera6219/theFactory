@@ -428,32 +428,110 @@ describe("sendSupervisorRequest", () => {
     expect(resp).toEqual(expected);
   });
 
-  it("fails immediately with PAYLOAD_TOO_LARGE when a 2 MiB chunk arrives with a valid small header", async () => {
-    const fakeSocket = new EventEmitter() as EventEmitter & {
+  it("accepts valid coalesced multi-frame chunks > 1 MiB, enforces per-frame size cap, caps progress frames, and runs onProgress outside decode try/catch", async () => {
+    // 1. Two valid coalesced frames totaling > 1 MiB + 4 succeed cleanly.
+    const bigPad = "p".repeat(600 * 1024);
+    const bigProgress = sampleResponse({
+      request_id: "req-big-coalesced",
+      status: "progress",
+      state: "probing",
+      diagnostics: [bigPad],
+    });
+    const bigOk = sampleResponse({
+      request_id: "req-big-coalesced",
+      status: "ok",
+      state: "stopped",
+      diagnostics: [bigPad],
+    });
+    const bigCombined = Buffer.concat([encodeRuntimeFrame(bigProgress), encodeRuntimeFrame(bigOk)]);
+    expect(bigCombined.byteLength).toBeGreaterThan(RUNTIME_MAX_FRAME_BYTES + 4);
+
+    const fakeSocket1 = new EventEmitter() as EventEmitter & {
       destroyed: boolean;
       write: ReturnType<typeof vi.fn>;
       destroy: ReturnType<typeof vi.fn>;
     };
-    fakeSocket.destroyed = false;
-    fakeSocket.write = vi.fn();
-    fakeSocket.destroy = vi.fn(() => {
-      fakeSocket.destroyed = true;
+    fakeSocket1.destroyed = false;
+    fakeSocket1.write = vi.fn();
+    fakeSocket1.destroy = vi.fn(() => {
+      fakeSocket1.destroyed = true;
     });
-
-    const connectSpy = vi
+    const connectSpy1 = vi
       .spyOn(net, "createConnection")
-      .mockReturnValueOnce(fakeSocket as unknown as net.Socket);
+      .mockReturnValueOnce(fakeSocket1 as unknown as net.Socket);
     try {
-      const promise = sendSupervisorRequest(testPipeName("chunk-2mib"), sampleRequest(), 2000);
-      fakeSocket.emit("connect");
-      const hugeChunk = Buffer.alloc(2 * 1024 * 1024, 0x20);
-      hugeChunk.writeUInt32BE(16, 0); // Valid small declared length header.
-      fakeSocket.emit("data", hugeChunk);
-
-      await expect(promise).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
-      expect(fakeSocket.destroy).toHaveBeenCalledTimes(1);
+      const seenProgress: RuntimeResponse[] = [];
+      const promise = sendSupervisorRequest(
+        testPipeName("coalesced-big"),
+        sampleRequest({ request_id: "req-big-coalesced" }),
+        2000,
+        { onProgress: (p) => seenProgress.push(p) },
+      );
+      fakeSocket1.emit("connect");
+      fakeSocket1.emit("data", bigCombined);
+      const resp = await promise;
+      expect(seenProgress).toHaveLength(1);
+      expect(resp).toEqual(bigOk);
     } finally {
-      connectSpy.mockRestore();
+      connectSpy1.mockRestore();
+    }
+
+    // 2. Oversized single frame (> RUNTIME_MAX_FRAME_BYTES) fails immediately with PAYLOAD_TOO_LARGE.
+    const fakeSocket2 = new EventEmitter() as EventEmitter & {
+      destroyed: boolean;
+      write: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+    };
+    fakeSocket2.destroyed = false;
+    fakeSocket2.write = vi.fn();
+    fakeSocket2.destroy = vi.fn(() => {
+      fakeSocket2.destroyed = true;
+    });
+    const connectSpy2 = vi
+      .spyOn(net, "createConnection")
+      .mockReturnValueOnce(fakeSocket2 as unknown as net.Socket);
+    try {
+      const promise = sendSupervisorRequest(testPipeName("single-oversized"), sampleRequest(), 2000);
+      fakeSocket2.emit("connect");
+      const hugeChunk = Buffer.alloc(4);
+      hugeChunk.writeUInt32BE(RUNTIME_MAX_FRAME_BYTES + 1, 0);
+      fakeSocket2.emit("data", hugeChunk);
+      await expect(promise).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+      expect(fakeSocket2.destroy).toHaveBeenCalledTimes(1);
+    } finally {
+      connectSpy2.mockRestore();
+    }
+
+    // 3. Exceeding progress-frame count cap (1024) fails with PAYLOAD_TOO_LARGE.
+    const singleProg = encodeRuntimeFrame(
+      sampleResponse({ request_id: "req-prog-cap", status: "progress", state: "probing" }),
+    );
+    const flood = Buffer.concat(Array.from({ length: 1025 }, () => singleProg));
+    const fakeSocket3 = new EventEmitter() as EventEmitter & {
+      destroyed: boolean;
+      write: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+    };
+    fakeSocket3.destroyed = false;
+    fakeSocket3.write = vi.fn();
+    fakeSocket3.destroy = vi.fn(() => {
+      fakeSocket3.destroyed = true;
+    });
+    const connectSpy3 = vi
+      .spyOn(net, "createConnection")
+      .mockReturnValueOnce(fakeSocket3 as unknown as net.Socket);
+    try {
+      const promise = sendSupervisorRequest(
+        testPipeName("prog-cap"),
+        sampleRequest({ request_id: "req-prog-cap" }),
+        2000,
+      );
+      fakeSocket3.emit("connect");
+      fakeSocket3.emit("data", flood);
+      await expect(promise).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+      expect(fakeSocket3.destroy).toHaveBeenCalledTimes(1);
+    } finally {
+      connectSpy3.mockRestore();
     }
   });
 
@@ -713,6 +791,25 @@ describe("compareShadowProbe", () => {
     );
     expect(invalidBackend.matched).toBe(false);
     expect(invalidBackend.diffs.join(" ")).toContain("recommended_backend invalid");
+
+    // Missing/non-string required snapshot fields must report diffs instead of throwing.
+    const malformedSnapshot = compareShadowProbe(
+      sampleTsProbe(),
+      sampleResponse({
+        probe_snapshot: {
+          ...sampleResponse().probe_snapshot!,
+          arch: undefined as unknown as string,
+          os_caption: undefined as unknown as string,
+          whpx_available: "yes" as unknown as boolean,
+          recommended_backend: 123 as unknown as string,
+        },
+      }),
+    );
+    expect(malformedSnapshot.matched).toBe(false);
+    expect(malformedSnapshot.diffs.join(" ")).toContain("arch missing");
+    expect(malformedSnapshot.diffs.join(" ")).toContain("os_caption missing");
+    expect(malformedSnapshot.diffs.join(" ")).toContain("whpx_available invalid");
+    expect(malformedSnapshot.diffs.join(" ")).toContain("recommended_backend invalid");
   });
 });
 
@@ -836,6 +933,41 @@ describe("diagnostics redaction (AUD-20)", () => {
     const unterminatedRedacted = redactDiagnosticText(unterminated);
     expect(unterminatedRedacted).toBe("before\n[REDACTED_PRIVATE_KEY]");
     expect(unterminatedRedacted).not.toContain("LEAKED_TAIL_MATERIAL");
+
+    // PGP PRIVATE KEY BLOCK is redacted cleanly (built dynamically).
+    const pgpLabel = ["PGP", "PRIVATE", "KEY", "BLOCK"].join(" ");
+    const pgpBlock = `-----BEGIN ${pgpLabel}-----\nSECRET_PGP_BODY\n-----END ${pgpLabel}-----`;
+    const pgpRedacted = redactDiagnosticText(`prefix ${pgpBlock} suffix`);
+    expect(pgpRedacted).toBe("prefix [REDACTED_PRIVATE_KEY] suffix");
+    expect(pgpRedacted).not.toContain("SECRET_PGP_BODY");
+
+    // Escaped quote inside JSON URL keeps JSON valid.
+    const escapedQuoteJson = '{"k":"see https://a.b?x=1\\" more"}';
+    const escapedQuoteRedacted = redactDiagnosticText(escapedQuoteJson);
+    expect(escapedQuoteRedacted).not.toContain("x=1");
+    expect(JSON.parse(escapedQuoteRedacted)).toEqual({
+      k: 'see https://a.b?<redacted>" more',
+    });
+
+    // file:/// URL redacts query string BEFORE user dir placeholder replacement.
+    const fileUrlRedacted = redactDiagnosticText("file:///C:/Users/alice?token=secret");
+    expect(fileUrlRedacted).not.toContain("alice");
+    expect(fileUrlRedacted).not.toContain("secret");
+    expect(fileUrlRedacted).toBe("file:///<USER_DIR>?<redacted>");
+
+    // JSON-escaped scheme:\/\/ and \/ relative paths plus non-leading-slash relative paths.
+    const jsonEscapedUrl = redactDiagnosticText(
+      '{"u":"https:\\/\\/user:pw@api.example.com\\/v1\\/items?token=s1","r":"\\/api\\/v1\\/x?token=s2","n":"api/v1/items?token=s3"}',
+    );
+    expect(jsonEscapedUrl).not.toContain("user:pw");
+    expect(jsonEscapedUrl).not.toContain("token=s1");
+    expect(jsonEscapedUrl).not.toContain("token=s2");
+    expect(jsonEscapedUrl).not.toContain("token=s3");
+    expect(JSON.parse(jsonEscapedUrl)).toEqual({
+      u: "https://[REDACTED_CREDENTIALS]@api.example.com/v1/items?<redacted>",
+      r: "/api/v1/x?<redacted>",
+      n: "api/v1/items?<redacted>",
+    });
   });
 
   it("completes in linear time (<50ms) on 50k-char adversarial ReDoS inputs", () => {

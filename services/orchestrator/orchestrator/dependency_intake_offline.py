@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import stat
 import urllib.parse
 from collections.abc import Iterable, Sequence
@@ -32,6 +33,7 @@ INTAKE_MANIFEST_SCHEMA_VERSION = "1.0.0"
 DEFAULT_MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
 DEFAULT_MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 DEFAULT_MAX_ARTIFACTS = 256
+_MAX_MANIFEST_BYTES = 1 * 1024 * 1024
 
 APPROVED_OFFLINE_REGISTRIES: frozenset[str] = frozenset(
     {
@@ -58,10 +60,14 @@ _RESERVED_DOS_NAMES: frozenset[str] = frozenset(
         "prn",
         "aux",
         "nul",
-        *(f"com{i}" for i in range(1, 10)),
-        *(f"lpt{i}" for i in range(1, 10)),
+        "conin$",
+        "conout$",
+        "clock$",
+        *(f"com{i}" for i in range(0, 10)),
+        *(f"lpt{i}" for i in range(0, 10)),
     }
 )
+_ENCODED_TRAVERSAL_TOKENS: tuple[str, ...] = ("%2e", "%2f", "%5c")
 
 
 class IntakePolicyError(ValueError):
@@ -146,29 +152,49 @@ def _reject_ip_hostname(hostname: str) -> None:
     raise IntakePolicyError(f"IP literal hosts are forbidden in dependency URLs: {hostname!r}")
 
 
+def _validate_url_path(path: str, url: str) -> None:
+    if not path or path == "/":
+        raise IntakePolicyError(f"Dependency source_url must include an artifact path: {url!r}")
+    lowered_path = path.lower()
+    if any(tok in lowered_path for tok in _ENCODED_TRAVERSAL_TOKENS):
+        raise IntakePolicyError(
+            f"Percent-encoded path separator or dot forbidden in source_url: {url!r}"
+        )
+    if ".." in path.split("/"):
+        raise IntakePolicyError(f"Path traversal forbidden in source_url: {url!r}")
+
+
+def _validate_url_host(hostname: str) -> None:
+    if hostname.endswith("."):
+        raise IntakePolicyError(
+            f"Trailing dot forbidden in dependency registry host: {hostname!r}"
+        )
+    _reject_ip_hostname(hostname)
+    if hostname not in APPROVED_OFFLINE_REGISTRIES:
+        raise IntakePolicyError(f"Unapproved dependency registry host: {hostname!r}")
+
+
 def validate_source_url(url: str) -> str:
     """Validate that *url* targets an approved registry over strict HTTPS."""
     if not isinstance(url, str) or not url:
         raise IntakePolicyError("Dependency source_url must be a non-empty string")
     if any(ord(ch) <= 32 or ord(ch) == 127 for ch in url) or "\\" in url:
         raise IntakePolicyError(f"Unsafe characters in dependency source_url: {url!r}")
-    parsed = urllib.parse.urlsplit(url)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise IntakePolicyError(f"Malformed dependency source_url: {url!r}") from exc
     if parsed.scheme.lower() != "https":
         raise IntakePolicyError(f"Only HTTPS dependency sources are allowed: {url!r}")
     if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         raise IntakePolicyError(f"Embedded credentials are forbidden in source_url: {url!r}")
-    if parsed.port is not None:
+    if port is not None:
         raise IntakePolicyError(f"Explicit ports are forbidden in source_url: {url!r}")
     if parsed.query or parsed.fragment or "?" in url or "#" in url:
         raise IntakePolicyError(f"Query strings and fragments are forbidden in source_url: {url!r}")
-    hostname = (parsed.hostname or "").lower().rstrip(".")
-    _reject_ip_hostname(hostname)
-    if hostname not in APPROVED_OFFLINE_REGISTRIES:
-        raise IntakePolicyError(f"Unapproved dependency registry host: {hostname!r}")
-    if not parsed.path or parsed.path == "/":
-        raise IntakePolicyError(f"Dependency source_url must include an artifact path: {url!r}")
-    if ".." in parsed.path.split("/"):
-        raise IntakePolicyError(f"Path traversal forbidden in source_url: {url!r}")
+    _validate_url_host((parsed.hostname or "").lower())
+    _validate_url_path(parsed.path, url)
     return url
 
 
@@ -177,7 +203,9 @@ def _validate_safe_filename(filename: str) -> None:
         raise IntakePolicyError(f"Unsafe artifact filename: {filename!r}")
     if "/" in filename or "\\" in filename or ":" in filename or ".." in filename:
         raise IntakePolicyError(f"Artifact filename must be a plain basename: {filename!r}")
-    stem = filename.split(".", 1)[0].lower()
+    if filename.endswith(".") or filename.endswith(" "):
+        raise IntakePolicyError(f"Artifact filename must not end with dot or space: {filename!r}")
+    stem = filename.split(".", 1)[0].rstrip(" .").lower()
     if stem in _RESERVED_DOS_NAMES:
         raise IntakePolicyError(f"Reserved DOS device filename forbidden: {filename!r}")
 
@@ -237,11 +265,124 @@ def _verify_contained_regular_file(root: Path, filename: str, label: str) -> Pat
         raise IntakePolicyError(f"Missing {label} artifact {filename!r}: {exc}") from exc
     if stat.S_ISLNK(lstat_info.st_mode) or not stat.S_ISREG(lstat_info.st_mode):
         raise IntakePolicyError(f"{label} artifact {filename!r} must be a regular non-symlink file")
+    if lstat_info.st_nlink > 1:
+        raise IntakePolicyError(f"{label} artifact {filename!r} must not be a hardlink")
     root_real = Path(os.path.realpath(str(root)))
     cand_real = Path(os.path.realpath(str(candidate)))
     if cand_real.parent != root_real:
         raise IntakePolicyError(f"{label} artifact {filename!r} escapes root directory")
     return candidate
+
+
+def _clear_readonly_for_replace(dest: Path) -> None:
+    if dest.exists() and not dest.is_symlink():
+        try:
+            os.chmod(dest, stat.S_IREAD | stat.S_IWRITE)
+        except OSError:
+            pass
+
+
+def _open_regular_nofollow(path: Path, label: str) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(str(path), flags)
+    except OSError as exc:
+        raise IntakePolicyError(f"Failed to open {label} {path.name!r}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise IntakePolicyError(f"{label} {path.name!r} must be a regular file")
+        if st.st_nlink > 1:
+            raise IntakePolicyError(f"{label} {path.name!r} must not be a hardlink")
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _atomic_write_temp_path(directory: Path, name: str) -> Path:
+    return directory / f".{name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
+
+
+def _verify_expected_size(name: str, actual: int, expected: int, cap: int) -> None:
+    if actual > cap:
+        raise IntakePolicyError(f"Artifact {name!r} size {actual} exceeds cap {cap}")
+    if actual != expected:
+        raise IntakePolicyError(
+            f"Artifact {name!r} size mismatch: expected {expected}, got {actual}"
+        )
+
+
+def _stream_fd_to_temp(
+    src_fd: int,
+    tmp_dest: Path,
+    *,
+    name: str,
+    expected_size: int,
+    max_artifact_bytes: int,
+) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    actual_size = 0
+    tmp_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    tmp_fd = os.open(str(tmp_dest), tmp_flags, 0o600)
+    with os.fdopen(src_fd, "rb") as src_fh, os.fdopen(tmp_fd, "wb") as dst_fh:
+        while True:
+            chunk = src_fh.read(65536)
+            if not chunk:
+                break
+            actual_size += len(chunk)
+            if actual_size > expected_size or actual_size > max_artifact_bytes:
+                raise IntakePolicyError(
+                    f"Artifact {name!r} exceeded expected size {expected_size} while streaming"
+                )
+            digest.update(chunk)
+            dst_fh.write(chunk)
+        dst_fh.flush()
+        os.fsync(dst_fh.fileno())
+    return f"sha256:{digest.hexdigest()}", actual_size
+
+
+def _stream_copy_and_verify(
+    src: Path,
+    dest: Path,
+    *,
+    expected_size: int,
+    expected_digest: str,
+    max_artifact_bytes: int,
+    label: str,
+) -> None:
+    if dest.is_symlink():
+        raise IntakePolicyError(f"Staging destination is a symlink: {dest}")
+    tmp_dest = _atomic_write_temp_path(dest.parent, dest.name)
+    src_fd = _open_regular_nofollow(src, label)
+    try:
+        st = os.fstat(src_fd)
+        _verify_expected_size(dest.name, st.st_size, expected_size, max_artifact_bytes)
+        owned_fd = src_fd
+        src_fd = -1
+        actual_digest, actual_size = _stream_fd_to_temp(
+            owned_fd,
+            tmp_dest,
+            name=dest.name,
+            expected_size=expected_size,
+            max_artifact_bytes=max_artifact_bytes,
+        )
+        _verify_expected_size(dest.name, actual_size, expected_size, max_artifact_bytes)
+        if actual_digest != expected_digest:
+            raise IntakePolicyError(
+                f"Artifact {dest.name!r} digest mismatch: expected {expected_digest}, got {actual_digest}"
+            )
+        _clear_readonly_for_replace(dest)
+        os.replace(tmp_dest, dest)
+    finally:
+        if src_fd >= 0:
+            os.close(src_fd)
+        tmp_dest.unlink(missing_ok=True)
+    with_ro_mode = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+    try:
+        os.chmod(dest, with_ro_mode)
+    except OSError:
+        pass
 
 
 def _validate_artifact_collection(
@@ -321,7 +462,12 @@ def stage_offline_dependencies(
     if staging_dir.is_symlink():
         raise IntakePolicyError(f"Staging directory must not be a symlink: {staging_dir}")
     staging_dir.mkdir(parents=True, exist_ok=True)
-    _copy_and_verify_artifacts(source_dir, staging_dir, artifacts)
+    _copy_and_verify_artifacts(
+        source_dir,
+        staging_dir,
+        artifacts,
+        max_artifact_bytes=max_artifact_bytes,
+    )
 
     ordered = tuple(sorted(artifacts, key=lambda item: item.filename))
     unsigned = StagedIntakeManifest(
@@ -339,9 +485,18 @@ def stage_offline_dependencies(
     manifest_sha = _compute_manifest_sha256(payload)
     manifest_doc = {**payload, "manifest_sha256": manifest_sha}
     manifest_path = staging_dir / INTAKE_MANIFEST_FILENAME
-    tmp_path = staging_dir / f".{INTAKE_MANIFEST_FILENAME}.{os.getpid()}.tmp"
-    tmp_path.write_text(json.dumps(manifest_doc, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp_path, manifest_path)
+    tmp_path = _atomic_write_temp_path(staging_dir, INTAKE_MANIFEST_FILENAME)
+    try:
+        tmp_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        tmp_fd = os.open(str(tmp_path), tmp_flags, 0o600)
+        with os.fdopen(tmp_fd, "wb") as handle:
+            handle.write(json.dumps(manifest_doc, indent=2, sort_keys=True).encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        _clear_readonly_for_replace(manifest_path)
+        os.replace(tmp_path, manifest_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
     return StagedIntakeManifest(
         schema_version=unsigned.schema_version,
@@ -360,48 +515,59 @@ def _copy_and_verify_artifacts(
     source_dir: Path,
     staging_dir: Path,
     artifacts: Sequence[OfflineArtifactSpec],
+    *,
+    max_artifact_bytes: int = DEFAULT_MAX_ARTIFACT_BYTES,
 ) -> None:
     for spec in artifacts:
         src = _verify_contained_regular_file(source_dir, spec.filename, "source")
-        actual_hex, actual_size = _compute_file_sha256(src)
-        actual_digest = f"sha256:{actual_hex}"
-        if actual_size != spec.size_bytes:
-            raise IntakePolicyError(
-                f"Artifact {spec.filename!r} size mismatch: expected {spec.size_bytes}, got {actual_size}"
-            )
-        if actual_digest != spec.sha256_digest:
-            raise IntakePolicyError(
-                f"Artifact {spec.filename!r} digest mismatch: expected {spec.sha256_digest}, got {actual_digest}"
-            )
         dest = staging_dir / spec.filename
-        if dest.is_symlink():
-            raise IntakePolicyError(f"Staging destination is a symlink: {dest}")
-        data = src.read_bytes()
-        tmp_dest = staging_dir / f".{spec.filename}.{os.getpid()}.tmp"
-        tmp_dest.write_bytes(data)
-        os.replace(tmp_dest, dest)
-        with_ro_mode = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
-        try:
-            os.chmod(dest, with_ro_mode)
-        except OSError:
-            pass
+        _stream_copy_and_verify(
+            src,
+            dest,
+            expected_size=spec.size_bytes,
+            expected_digest=spec.sha256_digest,
+            max_artifact_bytes=max_artifact_bytes,
+            label="source artifact",
+        )
 
 
 def _parse_manifest_artifact(raw: Any) -> OfflineArtifactSpec:
     if not isinstance(raw, dict):
         raise IntakePolicyError("Manifest artifact entry must be an object")
     try:
+        raw_size = raw["size_bytes"]
+        if isinstance(raw_size, bool) or not isinstance(raw_size, int):
+            raise IntakePolicyError(f"Artifact size_bytes must be an integer, got {raw_size!r}")
         return OfflineArtifactSpec(
             name=str(raw["name"]),
             version=str(raw["version"]),
             ecosystem=str(raw["ecosystem"]),
             source_url=str(raw["source_url"]),
             sha256_digest=str(raw["sha256_digest"]),
-            size_bytes=int(raw["size_bytes"]),
+            size_bytes=raw_size,
             filename=str(raw["filename"]),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise IntakePolicyError(f"Malformed manifest artifact entry: {exc}") from exc
+
+
+def _read_manifest_bytes(manifest_file: Path) -> bytes:
+    fd = _open_regular_nofollow(manifest_file, "manifest")
+    try:
+        st = os.fstat(fd)
+        if st.st_size > _MAX_MANIFEST_BYTES:
+            raise IntakePolicyError(
+                f"Intake manifest exceeds {_MAX_MANIFEST_BYTES} byte cap ({st.st_size})"
+            )
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            data = handle.read(_MAX_MANIFEST_BYTES + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > _MAX_MANIFEST_BYTES:
+        raise IntakePolicyError(f"Intake manifest exceeds {_MAX_MANIFEST_BYTES} byte cap")
+    return data
 
 
 def verify_staged_intake(
@@ -420,8 +586,8 @@ def verify_staged_intake(
         staging_dir, INTAKE_MANIFEST_FILENAME, "manifest"
     )
     try:
-        raw_doc = json.loads(manifest_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw_doc = json.loads(_read_manifest_bytes(manifest_file).decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise IntakePolicyError(f"Failed to read {INTAKE_MANIFEST_FILENAME}: {exc}") from exc
     if not isinstance(raw_doc, dict) or raw_doc.get("no_scripts") is not True:
         raise IntakePolicyError("Intake manifest must assert no_scripts == true")
@@ -431,6 +597,10 @@ def verify_staged_intake(
     if recorded_sha != expected_sha:
         raise IntakePolicyError(
             f"Intake manifest hash mismatch: recorded {recorded_sha!r} != {expected_sha!r}"
+        )
+    if body.get("schema_version") != INTAKE_MANIFEST_SCHEMA_VERSION:
+        raise IntakePolicyError(
+            f"Unsupported intake manifest schema_version: {body.get('schema_version')!r}"
         )
     raw_items = body.get("artifacts")
     if not isinstance(raw_items, list):
@@ -442,6 +612,11 @@ def verify_staged_intake(
         max_bundle_bytes=max_bundle_bytes,
         max_artifacts=max_artifacts,
     )
+    recorded_total = body.get("total_bytes")
+    if isinstance(recorded_total, bool) or not isinstance(recorded_total, int) or recorded_total != total_bytes:
+        raise IntakePolicyError(
+            f"Intake manifest total_bytes mismatch: recorded {recorded_total!r} != {total_bytes}"
+        )
     expected_names = {item.filename for item in artifacts} | {INTAKE_MANIFEST_FILENAME}
     actual_entries = {entry.name for entry in staging_dir.iterdir()}
     unexpected = sorted(actual_entries - expected_names)

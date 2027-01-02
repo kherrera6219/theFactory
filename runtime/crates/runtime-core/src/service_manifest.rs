@@ -262,12 +262,33 @@ pub fn parse_manifest(json: &str) -> Result<ServiceManifest, ManifestError> {
 
 fn executable_basename_lower(executable: &str) -> String {
     let trimmed = executable.trim();
-    trimmed
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(trimmed)
-        .trim_end_matches('.')
-        .to_ascii_lowercase()
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    let without_ads = match base.split_once(':') {
+        Some((prefix, _))
+            if prefix.len() == 1
+                && prefix
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphabetic) =>
+        {
+            let rest = base.get(2..).unwrap_or(base);
+            rest.split(':').next().unwrap_or(rest)
+        }
+        Some((prefix, _)) => prefix,
+        None => base,
+    };
+    without_ads.trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn extract_first_exec_token(target: &str) -> &str {
+    let trimmed = target.trim_start();
+    if let Some(after_quote) = trimmed.strip_prefix('"') {
+        after_quote.split('"').next().unwrap_or(after_quote)
+    } else if let Some(after_quote) = trimmed.strip_prefix('\'') {
+        after_quote.split('\'').next().unwrap_or(after_quote)
+    } else {
+        trimmed.split_whitespace().next().unwrap_or(trimmed)
+    }
 }
 
 fn is_valid_service_name(name: &str) -> bool {
@@ -492,6 +513,16 @@ fn validate_health_check(svc: &ServiceEntry) -> Result<(), ManifestError> {
             service: svc.name.clone(),
             reason: format!("target `{}` must be loopback/safe", svc.health_check.target),
         });
+    }
+    if svc.health_check.kind == HealthCheckType::Exec {
+        let token = extract_first_exec_token(&svc.health_check.target);
+        let base = executable_basename_lower(token);
+        if FORBIDDEN_EXECUTABLES.contains(&base.as_str()) {
+            return Err(ManifestError::ForbiddenExecutable {
+                service: svc.name.clone(),
+                executable: token.to_owned(),
+            });
+        }
     }
     Ok(())
 }
@@ -1036,5 +1067,32 @@ mod tests {
         disabled_owner.services.push(extra);
         disabled_owner.vm_memory_cap_mb += 128;
         assert!(validate_manifest(&disabled_owner).is_ok());
+    }
+
+    #[test]
+    fn rejects_ads_and_forbidden_exec_health_checks() {
+        let mut ads_exe = sample_manifest();
+        ads_exe.services[0].executable = r"C:\bin\docker.exe:stream".to_owned();
+        assert!(matches!(
+            validate_manifest(&ads_exe),
+            Err(ManifestError::ForbiddenExecutable { .. })
+        ));
+
+        for exec_hc in [
+            "/usr/bin/docker ps",
+            r#""C:\Windows\System32\wsl.exe" --list"#,
+            "'/usr/bin/podman' info",
+        ] {
+            let mut forbidden_hc = sample_manifest();
+            forbidden_hc.services[0].health_check.kind = HealthCheckType::Exec;
+            forbidden_hc.services[0].health_check.target = exec_hc.to_owned();
+            assert!(
+                matches!(
+                    validate_manifest(&forbidden_hc),
+                    Err(ManifestError::ForbiddenExecutable { .. })
+                ),
+                "expected ForbiddenExecutable for health check `{exec_hc}`"
+            );
+        }
     }
 }

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -118,7 +119,7 @@ def _probe_whpx_present() -> bool:
             ctypes.byref(written),
         )
         return hr == 0 and bool(present.value)
-    except OSError:
+    except (OSError, AttributeError):
         return False
 
 
@@ -134,7 +135,16 @@ def _default_guest_cache_dir() -> Path:
 
 def _check_guest_assets(guest_dir: Path | None) -> bool:
     root = guest_dir if guest_dir is not None else _default_guest_cache_dir()
-    return all((root / name).is_file() for name in _GUEST_ASSET_FILES)
+    for name in _GUEST_ASSET_FILES:
+        asset = root / name
+        if asset.is_symlink() or not asset.is_file():
+            return False
+        try:
+            if asset.stat().st_size <= 0:
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def _run_supervisor_json(
@@ -143,14 +153,21 @@ def _run_supervisor_json(
     timeout_s: float,
     action: str,
 ) -> dict[str, Any]:
-    if timeout_s <= 0:
-        raise JobVmExecutionError(f"{action} timeout must be > 0, got {timeout_s}")
+    if (
+        isinstance(timeout_s, bool)
+        or not isinstance(timeout_s, (int, float))
+        or not math.isfinite(timeout_s)
+        or timeout_s <= 0
+    ):
+        raise JobVmExecutionError(f"{action} timeout must be a finite number > 0, got {timeout_s!r}")
     try:
         completed = subprocess.run(  # noqa: S603 - strict list argv, shell=False
             argv,
             shell=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
             check=False,
         )
@@ -165,7 +182,7 @@ def _run_supervisor_json(
         )
     raw = completed.stdout.strip()
     if not raw:
-        return {"ok": True}
+        raise JobVmExecutionError(f"{action} returned empty stdout")
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -193,11 +210,18 @@ def verify_runner_capabilities(
                 timeout_s=probe_timeout_s,
                 action="supervisor probe",
             )
-            sup_ok = True
+            if raw_probe.get("ok") is True or raw_probe.get("ready") is True:
+                sup_ok = True
+            else:
+                sup_err = "supervisor probe did not report ok/ready == true"
         except JobVmExecutionError as exc:
             sup_err = str(exc)
 
-    whpx_ok = bool(raw_probe.get("whpx_present")) if raw_probe and "whpx_present" in raw_probe else _probe_whpx_present()
+    whpx_ok = (
+        raw_probe.get("whpx_present") is True
+        if raw_probe and "whpx_present" in raw_probe
+        else _probe_whpx_present()
+    )
     qemu_path = _locate_qemu()
     guest_ready = _check_guest_assets(guest_cache_dir)
 
@@ -268,8 +292,11 @@ def extract_quarantine_via_supervisor(
     tar_file = Path(tar_path)
     if tar_file.is_symlink() or not tar_file.is_file():
         raise JobVmExecutionError(f"Quarantine tar path is missing or a symlink: {tar_file}")
+    dest_path = Path(dest_dir)
+    if dest_path.is_symlink():
+        raise JobVmExecutionError(f"Quarantine destination directory must not be a symlink: {dest_path}")
     return _run_supervisor_json(
-        [str(sup_path), "--extract-quarantine", str(tar_file), str(Path(dest_dir))],
+        [str(sup_path), "--extract-quarantine", str(tar_file), str(dest_path)],
         timeout_s=timeout_s,
         action="extract-quarantine",
     )

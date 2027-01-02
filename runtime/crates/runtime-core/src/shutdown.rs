@@ -145,6 +145,13 @@ fn validate_cross_phase_order(
     Ok(())
 }
 
+/// Validates per-service and intra-phase critical-path deadlines.
+///
+/// NOTE: Critical-path validation assumes parallel shutdown of independent
+/// services within each phase (dependent chains stop sequentially, while
+/// independent services run concurrently). Executors must NOT run all entries
+/// in `DrainPhasePlan.services` sequentially if their summed deadlines exceed
+/// `DrainPhasePlan.budget_ms`.
 fn validate_phase_critical_path(
     spec: &PhaseSpec,
     startup_order: &[String],
@@ -194,7 +201,8 @@ fn validate_phase_critical_path(
 ///
 /// Within each phase, services are ordered in reverse topological startup order
 /// so dependents stop before their dependencies (for example, `pgbouncer` stops
-/// before `postgres` in phase 5).
+/// before `postgres` in phase 5). Critical-path validation assumes independent
+/// services within a phase are shut down in parallel.
 ///
 /// # Errors
 ///

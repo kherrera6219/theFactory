@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::protocol::{is_valid_installation_id, is_valid_sha256_hex};
+use crate::protocol::is_valid_sha256_hex;
 
 /// Canonical job contract schema version.
 pub const JOB_CONTRACT_SCHEMA_VERSION: &str = "1.0.0";
@@ -71,9 +71,42 @@ const REQUIRED_DENY_GROUPS: &[(&str, &[&str])] = &[
 ];
 
 /// Reserved Windows DOS device names rejected in snapshot/deps paths.
+/// Includes `CONIN$`, `CONOUT$`, `CLOCK$`, `COM0`, `LPT0`, and Unicode
+/// superscript digit aliases (`COM¹`–`COM³`, `LPT¹`–`LPT³`).
 const RESERVED_DOS_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
+    "CLOCK$",
+    "COM0",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u{00B9}",
+    "COM\u{00B2}",
+    "COM\u{00B3}",
+    "LPT0",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT\u{00B9}",
+    "LPT\u{00B2}",
+    "LPT\u{00B3}",
 ];
 
 /// Path components or suffixes associated with host keys/credentials.
@@ -98,7 +131,7 @@ const FORBIDDEN_SECRET_EXTENSIONS: &[&str] =
     &[".pem", ".key", ".pfx", ".p12", ".jks", ".keystore", ".kdbx"];
 
 /// Allowed internal DNS suffixes for `multi_service` jobs.
-const ALLOWED_INTERNAL_DNS_SUFFIXES: &[&str] = &[".internal", ".job.internal", ".local"];
+const ALLOWED_INTERNAL_DNS_SUFFIXES: &[&str] = &[".internal", ".local"];
 
 /// Returns the canonical `AUD-16` deny-list entries for `multi_service` jobs.
 #[must_use]
@@ -275,8 +308,44 @@ pub enum JobValidationError {
     LivePreviewViolation(String),
 }
 
+/// Validates `OpaqueId` matching `^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$`.
+fn is_valid_job_opaque_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let Some((&first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() {
+        return false;
+    }
+    let Some((&last, middle)) = rest.split_last() else {
+        return true;
+    };
+    last.is_ascii_alphanumeric()
+        && middle
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Validates `services[*].name` matching `^[a-z][a-z0-9-]{0,62}$`.
+fn is_valid_service_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 63 {
+        return false;
+    }
+    let Some((&first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    first.is_ascii_lowercase()
+        && rest
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
 fn validate_opaque_id(field: &'static str, value: &str) -> Result<(), JobValidationError> {
-    if !is_valid_installation_id(value) {
+    if !is_valid_job_opaque_id(value) {
         return Err(JobValidationError::InvalidIdentifier {
             field,
             value: value.to_owned(),
@@ -286,7 +355,11 @@ fn validate_opaque_id(field: &'static str, value: &str) -> Result<(), JobValidat
 }
 
 fn is_reserved_dos_name(segment: &str) -> bool {
-    let stem = segment.split('.').next().unwrap_or(segment);
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or(segment)
+        .trim_end_matches(' ');
     let upper = stem.to_ascii_uppercase();
     RESERVED_DOS_NAMES.contains(&upper.as_str())
 }
@@ -300,8 +373,8 @@ fn validate_ro_snapshot_path(field: &'static str, raw: &str) -> Result<(), JobVa
     if raw.is_empty() {
         return Err(reject("path must not be empty"));
     }
-    if raw.chars().count() >= 240 {
-        return Err(reject("path length must be < 240 characters"));
+    if raw.encode_utf16().count() >= 240 {
+        return Err(reject("path length must be < 240 UTF-16 code units"));
     }
     if raw.chars().any(char::is_control) {
         return Err(reject("control characters are forbidden"));
@@ -419,22 +492,38 @@ fn validate_resources(r: &JobResourceBudget) -> Result<(), JobValidationError> {
     Ok(())
 }
 
+fn is_valid_dns_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    if bytes.is_empty() || bytes.len() > 63 {
+        return false;
+    }
+    let Some((&first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    let Some((&last, middle)) = rest.split_last() else {
+        return true;
+    };
+    (last.is_ascii_lowercase() || last.is_ascii_digit())
+        && middle
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
 fn is_valid_internal_dns_name(name: &str) -> bool {
-    if name.is_empty() || name.len() > 63 {
+    if name.is_empty() || name.len() > 253 {
         return false;
     }
-    if name.starts_with('-') || name.ends_with('-') || name.starts_with('.') || name.ends_with('.')
-    {
+    if name.starts_with('.') || name.ends_with('.') || name.contains("..") {
         return false;
     }
-    if !name
-        .bytes()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
-    {
-        return false;
-    }
-    // Reject bare IPv4 literals.
+    // Reject bare IPv4 literals or all-numeric single-label names.
     if name.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return false;
+    }
+    if !name.split('.').all(is_valid_dns_label) {
         return false;
     }
     if name.contains('.') {
@@ -446,23 +535,130 @@ fn is_valid_internal_dns_name(name: &str) -> bool {
     }
 }
 
-fn is_plausible_cidr(raw: &str) -> bool {
-    let Some((addr, prefix_str)) = raw.split_once('/') else {
-        return false;
-    };
-    if addr.is_empty() || prefix_str.is_empty() || prefix_str.contains('/') {
-        return false;
+#[derive(Debug, Clone, Copy)]
+enum ParsedNet {
+    V4 { addr: u32, prefix: u8 },
+    V6 { addr: u128, prefix: u8 },
+}
+
+impl ParsedNet {
+    fn ipv4_mask(prefix: u8) -> u32 {
+        if prefix == 0 {
+            0
+        } else {
+            u32::MAX << (32 - prefix)
+        }
     }
-    let Ok(prefix) = prefix_str.parse::<u8>() else {
-        return false;
-    };
-    if addr.parse::<std::net::Ipv4Addr>().is_ok() {
-        prefix <= 32
-    } else {
-        addr.parse::<std::net::Ipv6Addr>().is_ok() && prefix <= 128
+
+    fn ipv6_mask(prefix: u8) -> u128 {
+        if prefix == 0 {
+            0
+        } else {
+            u128::MAX << (128 - prefix)
+        }
+    }
+
+    fn covers(self, target: Self) -> bool {
+        match (self, target) {
+            (
+                Self::V4 {
+                    addr: self_addr,
+                    prefix: self_prefix,
+                },
+                Self::V4 {
+                    addr: target_addr,
+                    prefix: target_prefix,
+                },
+            ) => {
+                if self_prefix > target_prefix {
+                    return false;
+                }
+                let mask = Self::ipv4_mask(self_prefix);
+                (target_addr & mask) == (self_addr & mask)
+            }
+            (
+                Self::V6 {
+                    addr: self_addr,
+                    prefix: self_prefix,
+                },
+                Self::V6 {
+                    addr: target_addr,
+                    prefix: target_prefix,
+                },
+            ) => {
+                if self_prefix > target_prefix {
+                    return false;
+                }
+                let mask = Self::ipv6_mask(self_prefix);
+                (target_addr & mask) == (self_addr & mask)
+            }
+            _ => false,
+        }
     }
 }
 
+fn parse_cidr(raw: &str, allow_bare_ip: bool, allow_zero_prefix: bool) -> Option<ParsedNet> {
+    let trimmed = raw.trim();
+    if let Some((addr_str, prefix_str)) = trimmed.split_once('/') {
+        if addr_str.is_empty() || prefix_str.is_empty() || prefix_str.contains('/') {
+            return None;
+        }
+        // Reject leading '+' / non-digit chars in prefix.
+        if !prefix_str.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let prefix = prefix_str.parse::<u8>().ok()?;
+        if !allow_zero_prefix && prefix == 0 {
+            return None;
+        }
+        if let Ok(ip) = addr_str.parse::<std::net::Ipv4Addr>() {
+            if prefix > 32 {
+                return None;
+            }
+            let addr = u32::from(ip);
+            let mask = ParsedNet::ipv4_mask(prefix);
+            if (addr & !mask) != 0 {
+                return None;
+            }
+            Some(ParsedNet::V4 { addr, prefix })
+        } else if let Ok(ip) = addr_str.parse::<std::net::Ipv6Addr>() {
+            if prefix > 128 {
+                return None;
+            }
+            let addr = u128::from(ip);
+            let mask = ParsedNet::ipv6_mask(prefix);
+            if (addr & !mask) != 0 {
+                return None;
+            }
+            Some(ParsedNet::V6 { addr, prefix })
+        } else {
+            None
+        }
+    } else if allow_bare_ip {
+        if let Ok(ip) = trimmed.parse::<std::net::Ipv4Addr>() {
+            Some(ParsedNet::V4 {
+                addr: u32::from(ip),
+                prefix: 32,
+            })
+        } else if let Ok(ip) = trimmed.parse::<std::net::Ipv6Addr>() {
+            Some(ParsedNet::V6 {
+                addr: u128::from(ip),
+                prefix: 128,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Validates `AUD-16` deny-by-default job network policy.
+///
+/// NOTE: For `multi_service` jobs, the job's own isolated internal vSwitch
+/// `subnet_cidr` sits inside RFC 1918 (e.g. `10.200.1.0/24`), and `deny_cidrs`
+/// enforces blocking of all RFC 1918/private/link-local/IMDS/loopback/multicast
+/// ranges *outside* the job's own subnet per `AUD-16`.
 fn validate_network(mode: JobMode, net: &JobNetworkPolicy) -> Result<(), JobValidationError> {
     if net.default_gateway {
         return Err(JobValidationError::NetworkPolicyViolation(
@@ -509,9 +705,9 @@ fn validate_network(mode: JobMode, net: &JobNetworkPolicy) -> Result<(), JobVali
                     "multi_service jobs must declare an isolated subnet_cidr".to_owned(),
                 ));
             };
-            if !is_plausible_cidr(subnet) {
+            if parse_cidr(subnet, false, false).is_none() {
                 return Err(JobValidationError::NetworkPolicyViolation(format!(
-                    "invalid subnet_cidr `{subnet}`"
+                    "invalid strict subnet_cidr `{subnet}` (must have prefix > 0 and no host bits)"
                 )));
             }
             if net.dns_names.len() > JOB_MAX_DNS_NAMES {
@@ -533,13 +729,25 @@ fn validate_network(mode: JobMode, net: &JobNetworkPolicy) -> Result<(), JobVali
                     )));
                 }
             }
-            let deny_set: BTreeSet<String> = net
-                .deny_cidrs
-                .iter()
-                .map(|s| s.trim().to_ascii_lowercase())
-                .collect();
+            let mut parsed_denies = Vec::with_capacity(net.deny_cidrs.len());
+            for entry in &net.deny_cidrs {
+                let Some(parsed) = parse_cidr(entry, true, true) else {
+                    return Err(JobValidationError::NetworkPolicyViolation(format!(
+                        "invalid deny_cidrs entry `{entry}`"
+                    )));
+                };
+                parsed_denies.push(parsed);
+            }
             for (group, accepted) in REQUIRED_DENY_GROUPS {
-                if !accepted.iter().any(|entry| deny_set.contains(*entry)) {
+                let Some(canonical) = accepted
+                    .iter()
+                    .find_map(|entry| parse_cidr(entry, true, true))
+                else {
+                    return Err(JobValidationError::NetworkPolicyViolation(format!(
+                        "internal error: invalid canonical AUD-16 block `{group}`"
+                    )));
+                };
+                if !parsed_denies.iter().any(|net| net.covers(canonical)) {
                     return Err(JobValidationError::NetworkPolicyViolation(format!(
                         "multi_service deny_cidrs missing required AUD-16 block `{group}`"
                     )));
@@ -574,26 +782,39 @@ fn validate_services(
     }
 
     let mut seen_names = BTreeSet::new();
+    let mut seen_ports = BTreeSet::new();
     let mut total_memory_mb = 0u64;
     for svc in services {
-        validate_opaque_id("services.name", &svc.name)?;
-        if !seen_names.insert(svc.name.to_ascii_lowercase()) {
+        if !is_valid_service_name(&svc.name) {
+            return Err(JobValidationError::InvalidIdentifier {
+                field: "services.name",
+                value: svc.name.clone(),
+            });
+        }
+        if !seen_names.insert(svc.name.clone()) {
             return Err(JobValidationError::ServicePolicyViolation(format!(
                 "duplicate service name `{}`",
                 svc.name
             )));
         }
-        if svc.memory_mb == 0 || svc.memory_mb > JOB_MAX_MEMORY_MB {
+        if svc.memory_mb < JOB_MIN_MEMORY_MB || svc.memory_mb > JOB_MAX_MEMORY_MB {
             return Err(JobValidationError::ServicePolicyViolation(format!(
-                "service `{}` memory_mb must be in 1..={JOB_MAX_MEMORY_MB}",
+                "service `{}` memory_mb must be in {JOB_MIN_MEMORY_MB}..={JOB_MAX_MEMORY_MB}",
                 svc.name
             )));
         }
-        if svc.port == Some(0) {
-            return Err(JobValidationError::ServicePolicyViolation(format!(
-                "service `{}` port must be in 1..=65535",
-                svc.name
-            )));
+        if let Some(port) = svc.port {
+            if port == 0 {
+                return Err(JobValidationError::ServicePolicyViolation(format!(
+                    "service `{}` port must be in 1..=65535",
+                    svc.name
+                )));
+            }
+            if !seen_ports.insert(port) {
+                return Err(JobValidationError::ServicePolicyViolation(format!(
+                    "duplicate service port {port}"
+                )));
+            }
         }
         total_memory_mb = total_memory_mb
             .checked_add(svc.memory_mb)
@@ -832,6 +1053,15 @@ mod tests {
             "snapshots/cert.pem",
             "snapshots/.env",
             "snapshots/CON.txt",
+            "snapshots/CONIN$",
+            "snapshots/CONOUT$.txt",
+            "snapshots/CLOCK$",
+            "snapshots/COM0",
+            "snapshots/LPT0.log",
+            "snapshots/COM\u{00B9}",
+            "snapshots/LPT\u{00B2}.txt",
+            "snapshots/CON .txt",
+            "snapshots/nul .dat",
             "snapshots/trailing.",
             "snapshots/trailing ",
             "snapshots/a\\b",
@@ -846,6 +1076,21 @@ mod tests {
                 "expected rejection for `{bad}`"
             );
         }
+
+        // Non-BMP UTF-16 length >= 240 must be rejected even when chars() < 240.
+        let mut d_utf16 = valid_single_service();
+        d_utf16.input_snapshot_path = "😀".repeat(239);
+        assert!(d_utf16.input_snapshot_path.chars().count() < 240);
+        assert!(d_utf16.input_snapshot_path.encode_utf16().count() >= 240);
+        assert!(matches!(
+            validate_job_descriptor(&d_utf16),
+            Err(JobValidationError::InvalidMountPath { .. })
+        ));
+
+        // Double dots inside a filename (not a traversal segment) are allowed.
+        let mut d_dots = valid_single_service();
+        d_dots.input_snapshot_path = "snapshots/v1..v2.tar".to_owned();
+        assert!(validate_job_descriptor(&d_dots).is_ok());
     }
 
     #[test]
@@ -902,21 +1147,80 @@ mod tests {
             Err(JobValidationError::NetworkPolicyViolation(_))
         ));
 
-        // Multi-service missing IMDS deny entry fails.
+        // Multi-service missing Azure IMDS deny entry fails (not covered by 169.254.0.0/16).
         let mut m = valid_multi_service();
         m.network
             .deny_cidrs
-            .retain(|c| !c.starts_with("169.254.169.254"));
+            .retain(|c| !c.starts_with("168.63.129.16"));
         assert!(matches!(
             validate_job_descriptor(&m),
             Err(JobValidationError::NetworkPolicyViolation(_))
         ));
 
-        // Multi-service with external DNS fails.
-        let mut m2 = valid_multi_service();
-        m2.network.dns_names = vec!["evil.example.com".to_owned()];
+        // Multi-service missing both link-local and AWS/GCP IMDS fails.
+        let mut m_imds = valid_multi_service();
+        m_imds
+            .network
+            .deny_cidrs
+            .retain(|c| !c.starts_with("169.254.0.0") && !c.starts_with("169.254.169.254"));
         assert!(matches!(
-            validate_job_descriptor(&m2),
+            validate_job_descriptor(&m_imds),
+            Err(JobValidationError::NetworkPolicyViolation(_))
+        ));
+
+        // Superset CIDR (10.0.0.0/7 covering 10.0.0.0/8) passes; garbage entry fails.
+        let mut m_super = valid_multi_service();
+        for c in &mut m_super.network.deny_cidrs {
+            if c == "10.0.0.0/8" {
+                *c = "10.0.0.0/7".to_owned();
+            }
+        }
+        assert!(validate_job_descriptor(&m_super).is_ok());
+        m_super.network.deny_cidrs.push("not-a-cidr".to_owned());
+        assert!(matches!(
+            validate_job_descriptor(&m_super),
+            Err(JobValidationError::NetworkPolicyViolation(_))
+        ));
+
+        // Strict subnet_cidr rejects host bits and prefix 0.
+        for bad_subnet in ["10.200.1.5/24", "0.0.0.0/0", "not-a-cidr"] {
+            let mut m_sub = valid_multi_service();
+            m_sub.network.subnet_cidr = Some(bad_subnet.to_owned());
+            assert!(
+                matches!(
+                    validate_job_descriptor(&m_sub),
+                    Err(JobValidationError::NetworkPolicyViolation(_))
+                ),
+                "expected rejection for subnet `{bad_subnet}`"
+            );
+        }
+
+        // Invalid internal DNS names (double dot, label leading/trailing dash, external, IPv4).
+        for bad_dns in [
+            "evil.example.com",
+            "a..internal",
+            "a.-b.internal",
+            "-a.internal",
+            "a-.internal",
+            "127.0.0.1",
+        ] {
+            let mut m2 = valid_multi_service();
+            m2.network.dns_names = vec![bad_dns.to_owned()];
+            assert!(
+                matches!(
+                    validate_job_descriptor(&m2),
+                    Err(JobValidationError::NetworkPolicyViolation(_))
+                ),
+                "expected rejection for dns `{bad_dns}`"
+            );
+        }
+
+        // Duplicate DNS names fail.
+        let mut m_dup_dns = valid_multi_service();
+        m_dup_dns.network.dns_names =
+            vec!["api.job.internal".to_owned(), "api.job.internal".to_owned()];
+        assert!(matches!(
+            validate_job_descriptor(&m_dup_dns),
             Err(JobValidationError::NetworkPolicyViolation(_))
         ));
 
@@ -928,6 +1232,50 @@ mod tests {
         let mut m4 = valid_multi_service();
         m4.network.nat_enabled = true;
         assert!(validate_job_descriptor(&m4).is_err());
+    }
+
+    #[test]
+    fn enforces_job_service_and_identifier_policies() {
+        // Duplicate service ports fail (M3), and memory_mb < 64 fails.
+        let mut m_dup_port = valid_multi_service();
+        if let Some(svc) = m_dup_port.services.get_mut(1) {
+            svc.port = Some(8_080);
+        }
+        assert!(matches!(
+            validate_job_descriptor(&m_dup_port),
+            Err(JobValidationError::ServicePolicyViolation(_))
+        ));
+
+        let mut m_low_mem = valid_single_service();
+        if let Some(svc) = m_low_mem.services.get_mut(0) {
+            svc.memory_mb = 32;
+        }
+        assert!(matches!(
+            validate_job_descriptor(&m_low_mem),
+            Err(JobValidationError::ServicePolicyViolation(_))
+        ));
+
+        // OpaqueId rejects trailing `-`/`_`; services.name enforces lowercase kebab.
+        let mut bad_id = valid_single_service();
+        bad_id.job_id = "job-alpha-".to_owned();
+        assert!(matches!(
+            validate_job_descriptor(&bad_id),
+            Err(JobValidationError::InvalidIdentifier {
+                field: "job_id",
+                ..
+            })
+        ));
+        let mut bad_svc_name = valid_single_service();
+        if let Some(svc) = bad_svc_name.services.get_mut(0) {
+            svc.name = "Api_Svc".to_owned();
+        }
+        assert!(matches!(
+            validate_job_descriptor(&bad_svc_name),
+            Err(JobValidationError::InvalidIdentifier {
+                field: "services.name",
+                ..
+            })
+        ));
 
         // Multi-service with > 6 services fails.
         let mut m5 = valid_multi_service();

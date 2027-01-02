@@ -51,7 +51,8 @@ DEFAULT_CA_TTL_DAYS = 3650
 
 LOGGER = logging.getLogger(__name__)
 _SERVICE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
-_WINDOWS_USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]+\Z")
+_WINDOWS_USERNAME_RE = re.compile(r"^[A-Za-z0-9._ -]+\Z")
+_WINDOWS_SID_RE = re.compile(r"^S-1-\d+(?:-\d+)+\Z")
 
 
 def _validate_service_name(service: str) -> str:
@@ -77,21 +78,68 @@ def _validate_installation_id(installation_id: str) -> str:
     return inst_id
 
 
-def _restrict_windows_key_acl(path: Path) -> None:
-    icacls_exe = shutil.which("icacls")
-    username = os.getenv("USERNAME", "").strip()
-    if not icacls_exe or not username or not _WINDOWS_USERNAME_RE.fullmatch(username):
-        return
+def _resolve_windows_user_sid() -> str | None:
+    whoami_exe = shutil.which("whoami")
+    if not whoami_exe:
+        return None
     try:
-        subprocess.run(  # noqa: S603
-            [icacls_exe, str(path), "/inheritance:r", "/grant:r", f"{username}:F"],
+        proc = subprocess.run(  # noqa: S603
+            [whoami_exe, "/user", "/fo", "csv", "/nh"],
             shell=False,
             check=False,
             capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    line = proc.stdout.strip().splitlines()
+    if not line:
+        return None
+    parts = [part.strip().strip('"') for part in line[0].split(",")]
+    if len(parts) >= 2 and _WINDOWS_SID_RE.fullmatch(parts[-1]):
+        return parts[-1]
+    return None
+
+
+def _restrict_windows_key_acl(path: Path) -> None:
+    icacls_exe = shutil.which("icacls")
+    if not icacls_exe:
+        LOGGER.warning("icacls not found; skipping Windows ACL restriction for %s", path)
+        return
+    sid = _resolve_windows_user_sid()
+    if sid:
+        grant_target = f"*{sid}:F"
+    else:
+        username = os.getenv("USERNAME", "").strip()
+        if not username or not _WINDOWS_USERNAME_RE.fullmatch(username):
+            LOGGER.warning("unable to resolve Windows principal for key ACL on %s", path)
+            return
+        grant_target = f"{username}:F"
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [icacls_exe, str(path), "/inheritance:r", "/grant:r", grant_target],
+            shell=False,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if proc.returncode != 0:
+            LOGGER.warning(
+                "icacls failed (rc=%s) restricting ACL for %s: %s",
+                proc.returncode,
+                path,
+                (proc.stderr or proc.stdout).strip()[:200],
+            )
     except (OSError, subprocess.SubprocessError) as exc:
-        LOGGER.debug("best-effort Windows ACL restriction skipped for %s: %s", path, exc)
+        LOGGER.warning("Windows ACL restriction failed for %s: %s", path, exc)
 
 
 def _validate_leaf_ttl_days(leaf_ttl_days: int) -> int:
@@ -146,6 +194,13 @@ def _load_ca(pki_path: Path) -> tuple[ec.EllipticCurvePrivateKey, x509.Certifica
     ):
         raise TypeError("CA key must be an ECDSA P-256 private key")
     ca_cert = x509.load_pem_x509_certificate(ca_cert_raw)
+    cert_pub = ca_cert.public_key()
+    if not isinstance(cert_pub, ec.EllipticCurvePublicKey) or not isinstance(
+        cert_pub.curve, ec.SECP256R1
+    ):
+        raise TypeError("CA certificate public key must be ECDSA P-256")
+    if ca_key.public_key().public_numbers() != cert_pub.public_numbers():
+        raise ValueError("CA private key does not match CA certificate public key")
     return ca_key, ca_cert
 
 
@@ -220,7 +275,14 @@ def _issue_service_leaf(
             x509.DNSName(safe_service),
         ]
     )
-    ca_ski = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+    try:
+        ca_ski = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+        issuer_aki = x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski)
+    except x509.ExtensionNotFound:
+        ca_pub = ca_cert.public_key()
+        if not isinstance(ca_pub, ec.EllipticCurvePublicKey):
+            raise TypeError("CA certificate public key must be ECDSA P-256") from None
+        issuer_aki = x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_pub)
     leaf_cert = (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -256,7 +318,7 @@ def _issue_service_leaf(
             critical=False,
         )
         .add_extension(
-            x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski),
+            issuer_aki,
             critical=False,
         )
         .sign(private_key=ca_key, algorithm=hashes.SHA256())
@@ -287,6 +349,9 @@ def _leaf_issued_by_ca(cert_pem: bytes, ca_cert: x509.Certificate) -> bool:
         return False
     try:
         ca_ski = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+    except x509.ExtensionNotFound:
+        ca_ski = x509.SubjectKeyIdentifier.from_public_key(ca_cert.public_key())
+    try:
         leaf_aki = cert.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier).value
     except x509.ExtensionNotFound:
         return False

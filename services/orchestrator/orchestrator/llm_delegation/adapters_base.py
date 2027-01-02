@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import logging
@@ -463,7 +464,12 @@ class ProviderAdapter:
                     settings=active_settings,
                 )
                 if not marked:
-                    await self._release_spend_reservation(res_mid, res_id)
+                    LOGGER.warning(
+                        "holding adapter spend reservation %s/%s as ambiguous after mark_mission_spend_ambiguous returned False (reason=%s)",
+                        res_mid,
+                        res_id,
+                        ambiguous_reason[:120],
+                    )
                 return
             if turn is not None:
                 from ..llm_cost_ledger import (  # noqa: PLC0415
@@ -531,6 +537,7 @@ class ProviderAdapter:
         turn: AssistantTurn | None = None
         settled = False
         ambiguous_reason = ""
+        cancelled = False
         try:
             try:
                 turn = await self._invoke(
@@ -545,6 +552,10 @@ class ProviderAdapter:
                     system_prompt=clean_system,
                     call_context=call_context,
                 )
+            except asyncio.CancelledError:
+                cancelled = True
+                ambiguous_reason = "CancelledError: cancelled mid-flight"
+                raise
             except Exception as exc:
                 from .providers import _is_ambiguous_provider_error  # noqa: PLC0415
 
@@ -567,12 +578,19 @@ class ProviderAdapter:
         finally:
             if not settled:
                 release_half_open_probe(self.provider)
-            await self._finalize_spend_reservation(
+            finalize_coro = self._finalize_spend_reservation(
                 res_mid,
                 res_id,
                 turn=turn,
                 ambiguous_reason=ambiguous_reason,
             )
+            if cancelled:
+                try:
+                    await asyncio.shield(finalize_coro)
+                except asyncio.CancelledError:
+                    pass
+            else:
+                await finalize_coro
 
     def build_assistant_message(self, turn: AssistantTurn) -> dict[str, Any]:
         """Convert an ``AssistantTurn`` into a replayable assistant history message."""

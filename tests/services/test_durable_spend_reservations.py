@@ -223,18 +223,19 @@ def test_reserve_spend_durable_exact_decimal_boundary() -> None:
 
 
 @pytest.mark.parametrize(
-    ("existing_state", "expected"),
+    ("existing_row", "expected"),
     [
-        ("reserved", (True, "already_reserved")),
-        ("settled", (False, "duplicate_settled")),
-        ("released", (False, "duplicate_released")),
-        ("ambiguous", (False, "duplicate_ambiguous")),
+        (("reserved", True), (True, "already_reserved")),
+        (("reserved", False), (False, "reservation_expired")),
+        (("settled", False), (False, "duplicate_settled")),
+        (("released", False), (False, "duplicate_released")),
+        (("ambiguous", False), (False, "duplicate_ambiguous")),
     ],
 )
 def test_reserve_spend_durable_idempotency_states(
-    existing_state: str, expected: tuple[bool, str]
+    existing_row: tuple[str, bool], expected: tuple[bool, str]
 ) -> None:
-    cur = _FakeCursor(fetchone_results=[(existing_state,)])
+    cur = _FakeCursor(fetchone_results=[existing_row])
     result = spend_reservations_db.reserve_spend_durable(
         object(),
         mission_id="m1",
@@ -245,6 +246,19 @@ def test_reserve_spend_durable_idempotency_states(
     )
     assert result == expected
     assert len(cur.executed) == 2  # lock + existing check only
+
+
+def test_to_usd_rejects_overflow_bool_and_invalid_decimal() -> None:
+    with pytest.raises(ValueError, match="maximum"):
+        spend_reservations_db._to_usd(Decimal("10000"), "estimated_usd")
+    with pytest.raises(ValueError, match="maximum"):
+        spend_reservations_db._to_usd(
+            Decimal("9999.999999991"), "estimated_usd", rounding="ROUND_CEILING"
+        )
+    with pytest.raises(ValueError, match="bool"):
+        spend_reservations_db._to_usd(True, "estimated_usd")
+    with pytest.raises(ValueError, match="valid decimal"):
+        spend_reservations_db._to_usd("not-a-number", "estimated_usd")  # type: ignore[arg-type]
 
 
 def test_reserve_spend_durable_rejects_over_cap_and_insert_conflict() -> None:
@@ -631,6 +645,14 @@ async def test_providers_and_adapters_durable_release_settle_and_ambiguous(
         assert events[-1][0] == "release"
         assert events[-1][1] is settings
         assert events[-1][2]["request_id"] == "res-fallback"
+
+        # 7) clear_mission_spend_policy preserves an actively locked asyncio.Lock
+        from orchestrator import llm_spend_reservations  # noqa: PLC0415
+
+        lock = llm_spend_reservations._get_spend_lock(mission_id)
+        async with lock:
+            llm_spend_reservations.clear_mission_spend_policy(mission_id)
+            assert llm_spend_reservations._get_spend_lock(mission_id) is lock
     finally:
         config.current_mission_id.reset(tok_mid)
         config.current_settings.reset(tok_settings)

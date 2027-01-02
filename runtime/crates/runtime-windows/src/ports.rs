@@ -114,15 +114,12 @@ pub fn write_endpoints_atomic(
         path: tmp.clone(),
         source,
     })?;
-    file.write_all(&json).map_err(|source| PortsError::Io {
-        path: tmp.clone(),
-        source,
-    })?;
-    file.sync_all().map_err(|source| PortsError::Io {
-        path: tmp.clone(),
-        source,
-    })?;
+    let write_res = file.write_all(&json).and_then(|()| file.sync_all());
     drop(file);
+    if let Err(source) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(PortsError::Io { path: tmp, source });
+    }
 
     if let Err(source) = std::fs::rename(&tmp, &target) {
         let _ = std::fs::remove_file(&tmp);

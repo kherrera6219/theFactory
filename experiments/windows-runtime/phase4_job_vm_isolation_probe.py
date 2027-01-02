@@ -73,6 +73,7 @@ def check_ro_root():
     return {'root_ro': root_ro, 'write_blocked': write_blocked, 'errno': err_name}
 
 def check_tmp_exec():
+    tmp_cap = 64 * 1024 * 1024
     script_path = '/tmp/_tf_p4_exec_probe.sh'
     with open(script_path, 'w', encoding='utf-8') as f:
         f.write('#!/bin/sh\necho TMP_EXEC_OK\n')
@@ -80,12 +81,15 @@ def check_tmp_exec():
     proc = subprocess.run([script_path], capture_output=True, text=True, timeout=10, check=False)
     st = os.statvfs('/tmp')
     tmp_bytes = st.f_blocks * st.f_frsize
+    tmp_within_cap = tmp_bytes <= tmp_cap
     return {
         'writable': True,
         'exec_rc': proc.returncode,
         'exec_stdout': proc.stdout.strip(),
         'tmp_bytes': tmp_bytes,
-        'passed': proc.returncode == 0 and proc.stdout.strip() == 'TMP_EXEC_OK',
+        'tmp_cap_bytes': tmp_cap,
+        'tmp_size_within_cap': tmp_within_cap,
+        'passed': proc.returncode == 0 and proc.stdout.strip() == 'TMP_EXEC_OK' and tmp_within_cap,
     }
 
 def check_no_host_leaks():
@@ -159,6 +163,8 @@ def check_rlimits():
         and fsize == [fsize_limit, fsize_limit]
     )
     return {
+        'mode': 'guest_self_setrlimit',
+        'launcher_enforced_rlimits': False,
         'nofile': nofile,
         'nproc': nproc,
         'core': core,
@@ -242,6 +248,10 @@ def _create_qcow2_overlay(qemu_img: Path, base_raw: Path, overlay_path: Path) ->
         raise RuntimeError(f"qemu-img overlay create failed: {proc.stderr.strip()}")
 
 
+def _escape_qemu_drive_path(path: Path) -> str:
+    return str(path).replace(",", ",,")
+
+
 def _build_overlay_qemu_args(
     qemu_bin: Path,
     *,
@@ -276,14 +286,31 @@ def _build_overlay_qemu_args(
         "-append",
         "console=ttyS0 panic=-1 quiet",
         "-drive",
-        f"file={overlay_path},if=virtio,format={overlay_format},readonly=on",
+        f"file={_escape_qemu_drive_path(overlay_path)},if=virtio,format={overlay_format},readonly=on",
         "-drive",
-        f"file={job_disk_path},if=virtio,format=raw,readonly=on",
+        f"file={_escape_qemu_drive_path(job_disk_path)},if=virtio,format=raw,readonly=on",
     ]
     if capture_disk_path is not None:
-        cmd.extend(["-drive", f"file={capture_disk_path},if=virtio,format=raw"])
+        cmd.extend(["-drive", f"file={_escape_qemu_drive_path(capture_disk_path)},if=virtio,format=raw"])
     cmd.extend(["-serial", "stdio", "-monitor", "none"])
     return cmd
+
+
+def _kill_and_reap_process(proc: subprocess.Popen[bytes]) -> None:
+    proc.kill()
+    try:
+        proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _close_pipes(proc: subprocess.Popen[bytes]) -> None:
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError:
+                pass
 
 
 def _capture_process_output(
@@ -329,11 +356,14 @@ def _capture_process_output(
         proc.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
         timed_out = True
-        proc.kill()
-        proc.wait(timeout=5.0)
+        _kill_and_reap_process(proc)
+    except BaseException:
+        _kill_and_reap_process(proc)
+        raise
     finally:
         out_t.join(timeout=2.0)
         err_t.join(timeout=2.0)
+        _close_pipes(proc)
     return proc.returncode, timed_out, b"".join(chunks), total_seen
 
 
@@ -515,6 +545,8 @@ def run_phase4_isolation_probe(cache_dir: Path = lgs.DEFAULT_CACHE_DIR) -> dict[
     cap_bytes = cap_run["bounded_bytes"]
     marker_present = cap_bytes.endswith(TRUNCATION_MARKER)
     output_cap_check = {
+        "capture_mode": "guest_virtio_disk_capture_4mib_truncation",
+        "live_pipe_streaming_verified": False,
         "raw_bytes_seen": cap_run["raw_bytes_seen"],
         "bounded_length": len(cap_bytes),
         "max_output_bytes": MAX_OUTPUT_BYTES,
@@ -531,6 +563,7 @@ def run_phase4_isolation_probe(cache_dir: Path = lgs.DEFAULT_CACHE_DIR) -> dict[
 
     base_sha_after = _sha256_file(rootfs_path)
     base_immutable = base_sha_before == base_sha_after
+    qcow2_used = bool(iso_run["qcow2_overlay_used"] and cap_run["qcow2_overlay_used"])
     disposal_ok = (
         tracker.active_count == 0
         and not leftover_files
@@ -550,11 +583,16 @@ def run_phase4_isolation_probe(cache_dir: Path = lgs.DEFAULT_CACHE_DIR) -> dict[
         "tmp_writable_and_exec": bool(guest_report.get("tmp_exec", {}).get("passed")),
         "zero_host_drives_or_secrets": bool(guest_report.get("no_host_leaks", {}).get("passed")),
         "outbound_egress_blocked": bool(guest_report.get("egress_blocked", {}).get("passed")),
-        "posix_rlimits_enforced": bool(guest_report.get("rlimits", {}).get("passed")),
-        "output_cap_4mib_truncated": bool(output_cap_check["passed"]),
+        "guest_self_rlimits_verified": bool(guest_report.get("rlimits", {}).get("passed")),
+        "launcher_enforced_rlimits_verified": False,
+        "output_cap_disk_capture_4mib_truncated": bool(output_cap_check["passed"]),
+        "qcow2_overlay_used": qcow2_used,
         "overlay_disposed_and_orphan_reaped": bool(disposal_ok and orphan_check["passed"]),
     }
-    overall_pass = guest_exit == 0 and all(checks.values())
+    required_checks = {
+        k: v for k, v in checks.items() if k != "launcher_enforced_rlimits_verified"
+    }
+    overall_pass = guest_exit == 0 and qcow2_used and all(required_checks.values())
 
     return {
         "schema_version": "1.0.0",
@@ -562,7 +600,7 @@ def run_phase4_isolation_probe(cache_dir: Path = lgs.DEFAULT_CACHE_DIR) -> dict[
         "status": "PASS" if overall_pass else "FAIL",
         "execution_mode": "qemu_whpx_debian12_bookworm_glibc",
         "qemu_source": qemu_source,
-        "qcow2_overlay_used": bool(iso_run["qcow2_overlay_used"]),
+        "qcow2_overlay_used": qcow2_used,
         "docker_used_at_runtime": False,
         "host_python_substituted_for_guest": False,
         "base_image_sha256_before": base_sha_before,

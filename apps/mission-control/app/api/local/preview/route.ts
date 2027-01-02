@@ -60,8 +60,11 @@ export async function POST(request: NextRequest) {
 
   let missionId = "";
   try {
-    const body = (await request.json()) as { missionId?: unknown };
-    missionId = String(body.missionId ?? "").trim();
+    const body: unknown = await request.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+    }
+    missionId = String((body as { missionId?: unknown }).missionId ?? "").trim();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }

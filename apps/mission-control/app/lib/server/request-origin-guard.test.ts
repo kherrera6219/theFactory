@@ -108,4 +108,16 @@ describe("request origin guard", () => {
   it("allows non-browser clients that send no Origin or Fetch Metadata", () => {
     expect(evaluateRequest(req("POST", "/api/vault", { host: "localhost:3100" }), bypass).ok).toBe(true);
   });
+
+  it.each([
+    "127.0.0.1:3100@evil.example:3100",
+    "[::1]@evil.example:3100",
+    "127.0.0.1:3100/foo",
+    "127.0.0.1:3100?a=1",
+    "127.0.0.1:3100#frag",
+    "127.0.0.1:3100\\evil",
+  ])("rejects spoofed Host header %s with 421", (badHost) => {
+    const decision = evaluateRequest(req("GET", "/api/vault", { host: badHost }), bypass);
+    expect(decision).toEqual({ ok: false, status: 421, reason: "Host not allowed." });
+  });
 });

@@ -205,7 +205,10 @@ impl SupervisorService {
                 config.installation_id,
             ));
         }
-        if !config.pipe_name.starts_with(PIPE_PREFIX) || config.pipe_name.len() <= PIPE_PREFIX.len()
+        if !config
+            .pipe_name
+            .strip_prefix(PIPE_PREFIX)
+            .is_some_and(is_valid_installation_id)
         {
             return Err(SupervisorError::InvalidPipeName(config.pipe_name));
         }

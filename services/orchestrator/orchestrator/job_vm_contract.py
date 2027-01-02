@@ -65,30 +65,55 @@ REQUIRED_DENY_CIDRS: tuple[str, ...] = (
     "ff00::/8",
 )
 
-_OPAQUE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_SERVICE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_OPAQUE_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$")
+_SERVICE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 _PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _SHA256_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:[/\\]?")
-_FORBIDDEN_REF_PREFIXES: tuple[str, ...] = (
-    "/etc",
-    "/proc",
-    "/sys",
-    "/dev",
-    "/var/run",
-    "/var/lib/docker",
-    "/run",
-    "/root",
-    "/boot",
-    "/usr",
-    "/lib",
-    "/bin",
-    "/sbin",
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_ALLOWED_INTERNAL_DNS_SUFFIXES: tuple[str, ...] = (".internal", ".local")
+_MAX_RO_REF_UTF16_UNITS = 240
+_MAX_DNS_NAME_LEN = 253
+_ILLEGAL_WIN_PATH_CHARS: frozenset[str] = frozenset('<>"|?*')
+_RESERVED_DOS_NAMES: frozenset[str] = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "CONIN$",
+        "CONOUT$",
+        "CLOCK$",
+        *(f"COM{i}" for i in range(0, 10)),
+        *(f"LPT{i}" for i in range(0, 10)),
+    }
 )
-_FORBIDDEN_REF_TOKENS: tuple[str, ...] = ("\\\\?\\", "\\\\.\\", "\\\\")
-_SECRET_REF_TOKENS: tuple[str, ...] = (".ssh", "id_rsa", "id_ed25519", ".env", "credentials")
+_FORBIDDEN_SECRET_SEGMENTS: frozenset[str] = frozenset(
+    {
+        ".ssh",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
+        "authorized_keys",
+        "known_hosts",
+        "credentials",
+        ".aws",
+        ".azure",
+        ".kube",
+        ".gnupg",
+        ".env",
+    }
+)
+_FORBIDDEN_SECRET_EXTENSIONS: tuple[str, ...] = (
+    ".pem",
+    ".key",
+    ".pfx",
+    ".p12",
+    ".jks",
+    ".keystore",
+    ".kdbx",
+)
 
 
 class JobValidationError(ValueError):
@@ -247,13 +272,12 @@ class JobDescriptor:
 
     def to_schema_dict(self) -> dict[str, Any]:
         """Serialize strictly to ``contracts/runtime/v1/job-contract.schema.json`` v1.0.0."""
+        validate_job_descriptor(self)
         resources = self.resources.to_dict()
         resources["uid"] = self.uid
         resources["gid"] = self.gid
         network = self.network.to_dict()
         network["allow_external_dns"] = False
-        if self.mode == "multi_service" and "subnet_cidr" not in network:
-            network["subnet_cidr"] = "172.31.250.0/24"
         payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "job_id": self.job_id,
@@ -320,25 +344,44 @@ def _validate_pack_and_digest(pack_id: str, digest: str, label: str) -> None:
         )
 
 
+def _validate_ro_segment(segment: str, ref: str, label: str) -> None:
+    if not segment or segment in {".", ".."}:
+        raise JobValidationError(
+            f"{label} contains empty, dot, or '..' traversal segment: {ref!r}"
+        )
+    if segment.endswith((".", " ")):
+        raise JobValidationError(
+            f"{label} forbids trailing dot or space in path segment: {ref!r}"
+        )
+    if any(ch in _ILLEGAL_WIN_PATH_CHARS for ch in segment):
+        raise JobValidationError(
+            f"{label} contains illegal Windows filename character: {ref!r}"
+        )
+    stem = segment.split(".", 1)[0].rstrip(" .").upper()
+    if stem in _RESERVED_DOS_NAMES:
+        raise JobValidationError(f"{label} contains reserved DOS device name: {ref!r}")
+    lowered = segment.lower()
+    if lowered in _FORBIDDEN_SECRET_SEGMENTS or lowered.endswith(_FORBIDDEN_SECRET_EXTENSIONS):
+        raise JobValidationError(f"{label} references forbidden credential path: {ref!r}")
+
+
 def _validate_ro_ref(ref: str, label: str, *, allow_empty: bool = False) -> None:
     if allow_empty and ref == "":
         return
     if not isinstance(ref, str) or not ref:
         raise JobValidationError(f"{label} must be a non-empty relative snapshot reference")
+    if len(ref.encode("utf-16-le")) // 2 >= _MAX_RO_REF_UTF16_UNITS:
+        raise JobValidationError(
+            f"{label} length must be < {_MAX_RO_REF_UTF16_UNITS} UTF-16 code units"
+        )
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in ref):
         raise JobValidationError(f"{label} contains control characters")
-    if any(tok in ref for tok in _FORBIDDEN_REF_TOKENS) or _DRIVE_PREFIX_RE.match(ref):
-        raise JobValidationError(f"{label} forbids host drive, UNC, or device paths: {ref!r}")
-    if ":" in ref:
-        raise JobValidationError(f"{label} forbids ':' (ADS or drive separator): {ref!r}")
-    norm = ref.replace("\\", "/")
-    if ".." in norm.split("/"):
-        raise JobValidationError(f"{label} contains '..' traversal: {ref!r}")
-    if any(norm == p or norm.startswith(p + "/") for p in _FORBIDDEN_REF_PREFIXES):
-        raise JobValidationError(f"{label} forbids host system mount prefix: {ref!r}")
-    lowered_parts = {part.lower() for part in norm.split("/") if part}
-    if any(tok in lowered_parts for tok in _SECRET_REF_TOKENS):
-        raise JobValidationError(f"{label} references forbidden credential path: {ref!r}")
+    if ref.startswith(("/", "\\", "//", "\\\\")):
+        raise JobValidationError(f"{label} forbids absolute, UNC, or device paths: {ref!r}")
+    if "\\" in ref or ":" in ref or "//" in ref:
+        raise JobValidationError(f"{label} contains forbidden separator or ADS token: {ref!r}")
+    for segment in ref.split("/"):
+        _validate_ro_segment(segment, ref, label)
 
 
 def _validate_command(command: tuple[str, ...], label: str) -> None:
@@ -376,10 +419,43 @@ def _validate_resources(res: JobResourceBudget) -> None:
 
 
 def _normalize_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+    if not isinstance(entry, str) or not entry.strip():
+        raise JobValidationError(f"Invalid deny_cidrs entry: {entry!r}")
     try:
         return ipaddress.ip_network(entry, strict=False)
     except ValueError as exc:
         raise JobValidationError(f"Invalid deny_cidrs entry: {entry!r}") from exc
+
+
+def _validate_subnet_cidr(subnet_cidr: str | None) -> None:
+    if not isinstance(subnet_cidr, str) or not subnet_cidr.strip() or "/" not in subnet_cidr:
+        raise JobValidationError(
+            f"multi_service jobs must declare a strict subnet_cidr, got {subnet_cidr!r}"
+        )
+    try:
+        net = ipaddress.ip_network(subnet_cidr, strict=True)
+    except ValueError as exc:
+        raise JobValidationError(f"Invalid strict subnet_cidr: {subnet_cidr!r}") from exc
+    if net.prefixlen <= 0:
+        raise JobValidationError(f"subnet_cidr prefix must be > 0, got {subnet_cidr!r}")
+
+
+def _is_valid_internal_dns_name(dns_name: str) -> bool:
+    if not isinstance(dns_name, str) or not (1 <= len(dns_name) <= _MAX_DNS_NAME_LEN):
+        return False
+    if dns_name.startswith(("-", ".")) or dns_name.endswith(("-", ".")):
+        return False
+    if ".." in dns_name:
+        return False
+    # Reject bare IPv4 literals.
+    if all(ch.isdigit() or ch == "." for ch in dns_name):
+        return False
+    labels = dns_name.split(".")
+    if not all(_DNS_LABEL_RE.fullmatch(label) for label in labels):
+        return False
+    if len(labels) == 1:
+        return True
+    return dns_name.endswith(_ALLOWED_INTERNAL_DNS_SUFFIXES)
 
 
 def _validate_deny_cidrs(deny_cidrs: tuple[str, ...]) -> None:
@@ -394,6 +470,18 @@ def _validate_deny_cidrs(deny_cidrs: tuple[str, ...]) -> None:
             raise JobValidationError(f"network.deny_cidrs must cover required CIDR {required}")
 
 
+def _validate_dns_names(dns_names: tuple[str, ...]) -> None:
+    if len(dns_names) > MAX_DNS_NAMES:
+        raise JobValidationError(f"network.dns_names exceeds limit {MAX_DNS_NAMES}")
+    seen_dns: set[str] = set()
+    for dns_name in dns_names:
+        if not _is_valid_internal_dns_name(dns_name):
+            raise JobValidationError(f"Invalid service dns_name: {dns_name!r}")
+        if dns_name in seen_dns:
+            raise JobValidationError(f"Duplicate service dns_name: {dns_name!r}")
+        seen_dns.add(dns_name)
+
+
 def _validate_network_policy(desc: JobDescriptor) -> None:
     net = desc.network
     if net.default_gateway is not False:
@@ -405,21 +493,20 @@ def _validate_network_policy(desc: JobDescriptor) -> None:
             raise JobValidationError("single_service jobs must use network.mode == 'zero_nics'")
         if net.dns_names:
             raise JobValidationError("single_service jobs must not declare dns_names")
+        if net.subnet_cidr is not None:
+            raise JobValidationError("single_service jobs must not declare subnet_cidr")
         return
     if net.mode != "internal_isolated_vswitch":
         raise JobValidationError(
             "multi_service jobs must use network.mode == 'internal_isolated_vswitch'"
         )
+    _validate_subnet_cidr(net.subnet_cidr)
     _validate_deny_cidrs(net.deny_cidrs)
-    if len(net.dns_names) > MAX_DNS_NAMES:
-        raise JobValidationError(f"network.dns_names exceeds limit {MAX_DNS_NAMES}")
-    for dns_name in net.dns_names:
-        if not _DNS_NAME_RE.fullmatch(dns_name):
-            raise JobValidationError(f"Invalid service dns_name: {dns_name!r}")
+    _validate_dns_names(net.dns_names)
 
 
 def _validate_single_service_spec(svc: JobServiceSpec, seen_names: set[str]) -> None:
-    if not _SERVICE_NAME_RE.fullmatch(svc.name):
+    if not isinstance(svc.name, str) or not _SERVICE_NAME_RE.fullmatch(svc.name):
         raise JobValidationError(f"Invalid service name: {svc.name!r}")
     if svc.name in seen_names:
         raise JobValidationError(f"Duplicate service name: {svc.name!r}")
@@ -441,8 +528,7 @@ def _validate_services(desc: JobDescriptor) -> None:
     if desc.mode == "single_service":
         if len(desc.services) > 1:
             raise JobValidationError("single_service jobs may declare at most 1 service")
-        return
-    if not (1 <= len(desc.services) <= MAX_MULTI_SERVICES):
+    elif not (1 <= len(desc.services) <= MAX_MULTI_SERVICES):
         raise JobValidationError(
             f"multi_service jobs must declare 1..{MAX_MULTI_SERVICES} services"
         )
@@ -454,6 +540,10 @@ def _validate_services(desc: JobDescriptor) -> None:
     if total_mem > MAX_MEMORY_MB:
         raise JobValidationError(
             f"Combined multi_service memory {total_mem} MiB exceeds {MAX_MEMORY_MB} MiB ceiling"
+        )
+    if total_mem > desc.resources.memory_mb:
+        raise JobValidationError(
+            f"Combined service memory {total_mem} MiB exceeds VM memory_mb {desc.resources.memory_mb} MiB"
         )
 
 

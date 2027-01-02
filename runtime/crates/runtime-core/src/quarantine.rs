@@ -28,9 +28,42 @@ pub const DEFAULT_MAX_DEPTH: usize = 16;
 pub const MAX_QUARANTINE_PATH_LEN: usize = 239;
 
 /// Reserved Windows DOS device names (rejected with or without extension).
+/// Includes `CONIN$`, `CONOUT$`, `CLOCK$`, `COM0`, `LPT0`, and Unicode
+/// superscript digit aliases (`COM¹`–`COM³`, `LPT¹`–`LPT³`).
 const RESERVED_DOS_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
+    "CLOCK$",
+    "COM0",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u{00B9}",
+    "COM\u{00B2}",
+    "COM\u{00B3}",
+    "LPT0",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT\u{00B9}",
+    "LPT\u{00B2}",
+    "LPT\u{00B3}",
 ];
 
 /// Hard resource caps enforced while extracting a quarantine tar archive.
@@ -171,8 +204,27 @@ fn verify_checksum(header: &[u8]) -> Result<(), QuarantineError> {
     Ok(())
 }
 
+fn is_reparse_point_or_symlink(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_reserved_dos_name(segment: &str) -> bool {
-    let stem = segment.split('.').next().unwrap_or(segment);
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or(segment)
+        .trim_end_matches(' ');
     let upper = stem.to_ascii_uppercase();
     RESERVED_DOS_NAMES.contains(&upper.as_str())
 }
@@ -222,8 +274,9 @@ fn validate_and_split_path(
     }
 
     let effective_max_len = limits.max_path_len.min(MAX_QUARANTINE_PATH_LEN);
-    if trimmed.chars().count() > effective_max_len || trimmed.chars().count() >= 240 {
-        return Err(err("path length must be < 240 characters"));
+    let utf16_len = trimmed.encode_utf16().count();
+    if utf16_len > effective_max_len || utf16_len >= 240 {
+        return Err(err("path length must be < 240 UTF-16 code units"));
     }
 
     let mut components = Vec::new();
@@ -272,7 +325,9 @@ fn parse_header(header: &[u8], limits: &QuarantineLimits) -> Result<ParsedHeader
     let prefix_bytes = header.get(345..500).unwrap_or(&[]);
 
     let name = read_c_string(name_bytes)?;
-    let prefix = if magic_bytes == b"ustar\0" || magic_bytes == b"ustar " {
+    // Strictly require POSIX USTAR magic (`b"ustar\0"`); GNU tar (`b"ustar "`)
+    // repurposes bytes 345..500 for atime/ctime/offset/sparse metadata.
+    let prefix = if magic_bytes == b"ustar\0" {
         read_c_string(prefix_bytes)?
     } else {
         ""
@@ -335,7 +390,7 @@ fn parse_header(header: &[u8], limits: &QuarantineLimits) -> Result<ParsedHeader
     })
 }
 
-fn prepare_quarantine_dest(dest_dir: &Path) -> Result<PathBuf, QuarantineError> {
+fn prepare_quarantine_dest(dest_dir: &Path) -> Result<(PathBuf, bool), QuarantineError> {
     if dest_dir.as_os_str().is_empty() {
         return Err(QuarantineError::InvalidDestination(
             "destination path is empty".to_owned(),
@@ -343,9 +398,9 @@ fn prepare_quarantine_dest(dest_dir: &Path) -> Result<PathBuf, QuarantineError> 
     }
     match fs::symlink_metadata(dest_dir) {
         Ok(meta) => {
-            if meta.file_type().is_symlink() {
+            if is_reparse_point_or_symlink(&meta) {
                 return Err(QuarantineError::InvalidDestination(format!(
-                    "`{}` is a symlink",
+                    "`{}` is a symlink or reparse point",
                     dest_dir.display()
                 )));
             }
@@ -362,6 +417,7 @@ fn prepare_quarantine_dest(dest_dir: &Path) -> Result<PathBuf, QuarantineError> 
                     dest_dir.display()
                 )));
             }
+            Ok((dest_dir.to_path_buf(), false))
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             fs::create_dir(dest_dir).map_err(|create_err| {
@@ -371,16 +427,16 @@ fn prepare_quarantine_dest(dest_dir: &Path) -> Result<PathBuf, QuarantineError> 
                 ))
             })?;
             let meta = fs::symlink_metadata(dest_dir)?;
-            if meta.file_type().is_symlink() || !meta.is_dir() {
+            if is_reparse_point_or_symlink(&meta) || !meta.is_dir() {
                 return Err(QuarantineError::InvalidDestination(format!(
                     "`{}` is not a real directory after creation",
                     dest_dir.display()
                 )));
             }
+            Ok((dest_dir.to_path_buf(), true))
         }
-        Err(err) => return Err(QuarantineError::Io(err)),
+        Err(err) => Err(QuarantineError::Io(err)),
     }
-    Ok(dest_dir.to_path_buf())
 }
 
 fn verify_component_chain_no_symlink(
@@ -392,7 +448,7 @@ fn verify_component_chain_no_symlink(
         current.push(comp);
         match fs::symlink_metadata(&current) {
             Ok(meta) => {
-                if meta.file_type().is_symlink() {
+                if is_reparse_point_or_symlink(&meta) {
                     return Err(QuarantineError::SymlinkDetected(
                         current.display().to_string(),
                     ));
@@ -415,7 +471,7 @@ fn ensure_safe_directory(
         current.push(comp);
         match fs::symlink_metadata(&current) {
             Ok(meta) => {
-                if meta.file_type().is_symlink() {
+                if is_reparse_point_or_symlink(&meta) {
                     return Err(QuarantineError::SymlinkDetected(
                         current.display().to_string(),
                     ));
@@ -429,7 +485,7 @@ fn ensure_safe_directory(
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 fs::create_dir(&current)?;
                 let meta = fs::symlink_metadata(&current)?;
-                if meta.file_type().is_symlink() || !meta.is_dir() {
+                if is_reparse_point_or_symlink(&meta) || !meta.is_dir() {
                     return Err(QuarantineError::SymlinkDetected(
                         current.display().to_string(),
                     ));
@@ -445,14 +501,14 @@ fn ensure_safe_directory(
 fn rollback_created(created_files: &[PathBuf], created_dirs: &[PathBuf]) {
     for file in created_files.iter().rev() {
         if let Ok(meta) = fs::symlink_metadata(file) {
-            if !meta.file_type().is_symlink() && meta.is_file() {
+            if !is_reparse_point_or_symlink(&meta) && meta.is_file() {
                 let _ = fs::remove_file(file);
             }
         }
     }
     for dir in created_dirs.iter().rev() {
         if let Ok(meta) = fs::symlink_metadata(dir) {
-            if !meta.file_type().is_symlink() && meta.is_dir() {
+            if !is_reparse_point_or_symlink(&meta) && meta.is_dir() {
                 let _ = fs::remove_dir(dir);
             }
         }
@@ -550,6 +606,20 @@ impl ExtractionState {
         data: &[u8],
         limits: &QuarantineLimits,
     ) -> Result<(), QuarantineError> {
+        self.extract_file_with_writer(root, parsed, data, limits, |file, bytes| {
+            file.write_all(bytes)?;
+            file.flush()
+        })
+    }
+
+    fn extract_file_with_writer(
+        &mut self,
+        root: &Path,
+        parsed: &ParsedHeader,
+        data: &[u8],
+        limits: &QuarantineLimits,
+        write_fn: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
+    ) -> Result<(), QuarantineError> {
         let lower = parsed.normalized_path.to_lowercase();
         if self.seen_files.contains(&lower) || self.seen_dirs.contains(&lower) {
             return Err(QuarantineError::PathCollision(
@@ -588,13 +658,14 @@ impl ExtractionState {
             .write(true)
             .create_new(true)
             .open(&target)?;
-        file.write_all(data)?;
-        file.flush()?;
-        drop(file);
+        // Record created path immediately after exclusive open so write/flush
+        // failures roll back cleanly without leaking partial files.
         self.created_files.push(target.clone());
+        write_fn(&mut file, data)?;
+        drop(file);
 
         let meta = fs::symlink_metadata(&target)?;
-        if meta.file_type().is_symlink() || !meta.is_file() {
+        if is_reparse_point_or_symlink(&meta) || !meta.is_file() {
             return Err(QuarantineError::SymlinkDetected(
                 target.display().to_string(),
             ));
@@ -721,10 +792,17 @@ pub fn extract_tar_to_quarantine(
     dest_dir: &Path,
     limits: &QuarantineLimits,
 ) -> Result<QuarantineReceipt, QuarantineError> {
-    let root = prepare_quarantine_dest(dest_dir)?;
+    let (root, created_dest) = prepare_quarantine_dest(dest_dir)?;
     let mut state = ExtractionState::new();
     if let Err(err) = extract_tar_bytes_inner(archive, &root, limits, &mut state) {
         rollback_created(&state.created_files, &state.created_dirs);
+        if created_dest {
+            if let Ok(meta) = fs::symlink_metadata(&root) {
+                if !is_reparse_point_or_symlink(&meta) && meta.is_dir() {
+                    let _ = fs::remove_dir(&root);
+                }
+            }
+        }
         return Err(err);
     }
     let manifest_sha256 = compute_manifest_sha256(&state.files);
@@ -749,6 +827,22 @@ pub fn extract_tar_file_to_quarantine(
     dest_dir: &Path,
     limits: &QuarantineLimits,
 ) -> Result<QuarantineReceipt, QuarantineError> {
+    let meta = fs::symlink_metadata(tar_path)?;
+    if is_reparse_point_or_symlink(&meta) {
+        return Err(QuarantineError::SymlinkDetected(
+            tar_path.display().to_string(),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(QuarantineError::MalformedArchive(
+            "input tar path is not a regular file".to_owned(),
+        ));
+    }
+    if meta.len() > limits.max_archive_bytes {
+        return Err(QuarantineError::ArchiveTooLarge {
+            max: limits.max_archive_bytes,
+        });
+    }
     let file = fs::File::open(tar_path)?;
     let len = file.metadata()?.len();
     if len > limits.max_archive_bytes {
@@ -920,6 +1014,15 @@ mod tests {
             "dir/com9.dat",
             "dir/LPT1",
             "dir/lpt9.bin",
+            "dir/CONIN$",
+            "dir/CONOUT$.txt",
+            "dir/CLOCK$",
+            "dir/COM0",
+            "dir/LPT0.log",
+            "dir/COM\u{00B9}",
+            "dir/LPT\u{00B2}.txt",
+            "dir/CON .txt",
+            "dir/nul .dat",
             "trailing.",
             "trailing ",
             "bad\nname.txt",
@@ -1062,5 +1165,99 @@ mod tests {
             Err(QuarantineError::MalformedArchive(_))
         ));
         let _ = fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn gnu_tar_magic_does_not_interpret_prefix_bytes() {
+        let mut h = [0u8; TAR_BLOCK_SIZE];
+        let name = b"hello.txt";
+        h[..name.len()].copy_from_slice(name);
+        write_octal(&mut h[100..108], 0o644);
+        write_octal(&mut h[108..116], 65_534);
+        write_octal(&mut h[116..124], 65_534);
+        write_octal(&mut h[124..136], 0);
+        write_octal(&mut h[136..148], 0);
+        h[148..156].fill(b' ');
+        h[156] = b'0';
+        h[257..263].copy_from_slice(b"ustar ");
+        h[263..265].copy_from_slice(b" \0");
+        // GNU tar atime field at offset 345 must NOT be treated as a directory prefix.
+        let atime = b"14723412345";
+        h[345..345 + atime.len()].copy_from_slice(atime);
+        let sum: u64 = h.iter().map(|&b| u64::from(b)).sum();
+        let chksum_str = format!("{sum:06o}\0 ");
+        h[148..156].copy_from_slice(chksum_str.as_bytes());
+
+        let parsed = parse_header(&h, &QuarantineLimits::default()).unwrap();
+        assert_eq!(parsed.normalized_path, "hello.txt");
+    }
+
+    #[test]
+    fn rejects_utf16_path_length_over_239_code_units() {
+        // 232 ASCII + 6 emoji = 238 Rust chars, 256 UTF-8 bytes, 244 UTF-16 code units.
+        let path = format!("{}/{}b.txt", "a".repeat(226), "😀".repeat(6));
+        assert!(path.chars().count() < 240);
+        assert!(path.encode_utf16().count() >= 240);
+        assert!(matches!(
+            validate_and_split_path(&path, false, &QuarantineLimits::default()),
+            Err(QuarantineError::UnsafePath { .. })
+        ));
+    }
+
+    #[test]
+    fn write_failure_rolls_back_partial_file_and_new_empty_dest_dir() {
+        let (parent, _) = fresh_dest();
+        let dest = parent.join("fresh-q");
+        fs::create_dir(&dest).unwrap();
+        let mut state = ExtractionState::new();
+        let parsed = ParsedHeader {
+            normalized_path: "sub/partial.txt".to_owned(),
+            components: vec!["sub".to_owned(), "partial.txt".to_owned()],
+            kind: ParsedEntryKind::RegularFile,
+            size: 5,
+        };
+        let err = state
+            .extract_file_with_writer(
+                &dest,
+                &parsed,
+                b"hello",
+                &QuarantineLimits::default(),
+                |file, _data| {
+                    file.write_all(b"pa")?;
+                    Err(std::io::Error::other("simulated disk full"))
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, QuarantineError::Io(_)));
+        rollback_created(&state.created_files, &state.created_dirs);
+        assert!(
+            fs::read_dir(&dest).unwrap().next().is_none(),
+            "partial file and created subdirs must be removed on write failure"
+        );
+        let _ = fs::remove_dir_all(&parent);
+
+        // Failed extraction removes a newly created empty dest_dir.
+        let (parent2, _) = fresh_dest();
+        let non_existent = parent2.join("auto-created");
+        let bad_tar = build_tar(&[("../evil.txt", b'0', b"x", "")]);
+        assert!(
+            extract_tar_to_quarantine(&bad_tar, &non_existent, &QuarantineLimits::default())
+                .is_err()
+        );
+        assert!(
+            !non_existent.exists(),
+            "newly created empty dest_dir must be removed on extraction failure"
+        );
+        let _ = fs::remove_dir_all(&parent2);
+    }
+
+    #[test]
+    fn rejects_non_regular_input_tar_path() {
+        let (dir, _) = fresh_dest();
+        let dest = dir.join("out");
+        let err =
+            extract_tar_file_to_quarantine(&dir, &dest, &QuarantineLimits::default()).unwrap_err();
+        assert!(matches!(err, QuarantineError::MalformedArchive(_)));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
