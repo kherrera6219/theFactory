@@ -347,10 +347,11 @@ def test_seccomp_profile_is_default_deny_and_forbids_dangerous_syscalls() -> Non
 
     assert len(clone_rules) == 1
     args = clone_rules[0].get("args") or []
+    # Phase 04.3 tightened clone mask to include CLONE_NEWTIME (0x80): 0x7E020080 (2114060416).
     assert any(
         a.get("index") == 0
         and a.get("op") == "SCMP_CMP_MASKED_EQ"
-        and a.get("value") == 0x7E020000
+        and a.get("value") == 0x7E020080
         and a.get("valueTwo") == 0
         for a in args
     )

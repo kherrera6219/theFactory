@@ -41,6 +41,10 @@ REQUIRED_BLOCKED_SYSCALLS: frozenset[str] = frozenset(
         "reboot",
         "swapon",
         "swapoff",
+        # Phase 04.3 residual seccomp hardening (AUD-17, AUD-43):
+        "fanotify_mark",
+        "adjtimex",
+        "modify_ldt",
     }
 )
 
@@ -69,6 +73,36 @@ def test_deploy_seccomp_profile_is_valid_docker_profile_with_denylist() -> None:
 
     leaked = REQUIRED_BLOCKED_SYSCALLS & allowed
     assert not leaked, f"Required blocked syscalls must not be allowed: {sorted(leaked)}"
+
+    # memfd_create is intentionally retained: required by glibc/Python/JIT runtimes
+    # without host escape risk inside a read-only, zero-NIC container/VM.
+    assert "memfd_create" in allowed
+
+    # Phase 04.3: clone mask must include CLONE_NEWTIME (0x80) -> 0x7e020080 (2114060416).
+    clone_rules = [
+        rule
+        for rule in data["syscalls"]
+        if "clone" in rule.get("names", []) and rule.get("action") == "SCMP_ACT_ALLOW"
+    ]
+    assert len(clone_rules) == 1
+    assert clone_rules[0]["args"][0]["value"] == 2114060416
+    assert "CLONE_NEWTIME" in clone_rules[0].get("comment", "")
+
+    # Phase 04.3: normal ioctl remains allowed while TIOCSTI (21522) and TIOCLINUX (21532)
+    # are explicitly denied via SCMP_ACT_ERRNO (errnoRet=1).
+    assert "ioctl" in allowed
+    ioctl_denies = {
+        rule["args"][0]["value"]: rule
+        for rule in data["syscalls"]
+        if rule.get("names") == ["ioctl"] and rule.get("action") == "SCMP_ACT_ERRNO"
+    }
+    assert set(ioctl_denies) == {21522, 21532}
+    for code, rule in ioctl_denies.items():
+        assert rule["errnoRet"] == 1
+        arg = rule["args"][0]
+        assert arg["index"] == 1
+        assert arg["op"] == "SCMP_CMP_EQ"
+        assert arg["value"] == code
 
 
 def test_sandbox_security_flags_remain_unmodified_and_complete() -> None:

@@ -1,0 +1,100 @@
+{
+  "schema_version": "1.0.0",
+  "phase": "04.4",
+  "status": "PASS",
+  "execution_mode": "qemu_whpx_debian12_bookworm_glibc",
+  "qemu_source": "program_files",
+  "qcow2_overlay_used": true,
+  "docker_used_at_runtime": false,
+  "host_python_substituted_for_guest": false,
+  "base_image_sha256_before": "6738d297949813ca7e3b9613b98115517c5c0122ca697457c69c5a6f13c53348",
+  "base_image_sha256_after": "6738d297949813ca7e3b9613b98115517c5c0122ca697457c69c5a6f13c53348",
+  "base_image_unmodified": true,
+  "guest_exit_code": 0,
+  "isolation_run_ms": 1912.139,
+  "checks": {
+    "ro_root_blocks_writes": true,
+    "tmp_writable_and_exec": true,
+    "zero_host_drives_or_secrets": true,
+    "outbound_egress_blocked": true,
+    "posix_rlimits_enforced": true,
+    "output_cap_4mib_truncated": true,
+    "overlay_disposed_and_orphan_reaped": true
+  },
+  "guest_report": {
+    "egress_blocked": {
+      "connect_attempts": {
+        "1.1.1.1:443": "ENETUNREACH",
+        "169.254.169.254:80": "ENETUNREACH"
+      },
+      "net_ifaces": [
+        "lo"
+      ],
+      "passed": true
+    },
+    "kernel": "6.1.0-61-cloud-amd64",
+    "libc": [
+      "glibc",
+      "2.36"
+    ],
+    "no_host_leaks": {
+      "leaked_env": [],
+      "passed": true,
+      "visible_host_paths": []
+    },
+    "rlimits": {
+      "core": [
+        0,
+        0
+      ],
+      "fsize": [
+        67108864,
+        67108864
+      ],
+      "fsize_exceed_blocked": true,
+      "nofile": [
+        1024,
+        2048
+      ],
+      "nproc": [
+        512,
+        512
+      ],
+      "passed": true
+    },
+    "ro_root": {
+      "errno": "EROFS",
+      "root_ro": true,
+      "write_blocked": true
+    },
+    "tmp_exec": {
+      "exec_rc": 0,
+      "exec_stdout": "TMP_EXEC_OK",
+      "passed": true,
+      "tmp_bytes": 67108864,
+      "writable": true
+    }
+  },
+  "output_cap_check": {
+    "raw_bytes_seen": 4259840,
+    "bounded_length": 4194304,
+    "max_output_bytes": 4194304,
+    "truncated": true,
+    "marker_present": true,
+    "duration_ms": 1582.314,
+    "passed": true
+  },
+  "disposal": {
+    "active_remaining": 0,
+    "leftover_files": [],
+    "total_disposed": 5,
+    "all_deleted": true,
+    "orphan_reconcile": {
+      "reaped_dirs": [
+        "job-orphan-sim"
+      ],
+      "remaining_entries": [],
+      "passed": true
+    }
+  }
+}

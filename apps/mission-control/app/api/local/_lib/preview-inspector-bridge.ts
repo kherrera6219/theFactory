@@ -181,17 +181,52 @@ export function sanitizeRecordedStep(raw: unknown): RecordedWorkflowStep | null 
   };
 }
 
-export function buildPreviewInspectorBridgeScript(bridgeNonce: string): string {
+export function validatePreviewTargetOrigin(targetOrigin: string): string {
+  if (typeof targetOrigin !== "string") {
+    throw new Error("Invalid preview inspector target origin.");
+  }
+  const value = targetOrigin.trim();
+  if (!value || value !== targetOrigin || value === "*" || value === "null") {
+    throw new Error("Invalid preview inspector target origin.");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("Invalid preview inspector target origin.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Invalid preview inspector target origin.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Invalid preview inspector target origin.");
+  }
+  if (parsed.pathname !== "/" || parsed.search !== "" || parsed.hash !== "") {
+    throw new Error("Invalid preview inspector target origin.");
+  }
+  if (parsed.origin === "null" || parsed.origin !== value) {
+    throw new Error("Invalid preview inspector target origin.");
+  }
+  return parsed.origin;
+}
+
+export function buildPreviewInspectorBridgeScript(
+  bridgeNonce: string,
+  targetOrigin: string,
+): string {
   if (!BRIDGE_NONCE_RE.test(bridgeNonce)) {
     throw new Error("Invalid preview inspector bridge nonce.");
   }
+  const safeTargetOrigin = validatePreviewTargetOrigin(targetOrigin);
   const safeNonceJson = JSON.stringify(bridgeNonce);
+  const safeTargetOriginJson = JSON.stringify(safeTargetOrigin);
   const sensitiveTokensJson = JSON.stringify(SENSITIVE_FIELD_TOKENS);
   const styleKeysJson = JSON.stringify(ALLOWED_COMPUTED_STYLE_KEYS);
 
   return `(function(){
   "use strict";
   var NONCE = ${safeNonceJson};
+  var TARGET_ORIGIN = ${safeTargetOriginJson};
   var SENSITIVE = ${sensitiveTokensJson};
   var STYLE_KEYS = ${styleKeysJson};
   var mode = "off";
@@ -206,7 +241,7 @@ export function buildPreviewInspectorBridgeScript(bridgeNonce: string): string {
         kind: kind,
         payload: payload,
         timestamp: Date.now()
-      }, "*");
+      }, TARGET_ORIGIN);
     } catch (_) {}
   }
 
@@ -410,6 +445,7 @@ export function buildPreviewInspectorBridgeScript(bridgeNonce: string): string {
 
   window.addEventListener("message", function(event) {
     if (event.source !== window.parent) return;
+    if (event.origin !== TARGET_ORIGIN) return;
     var d = event.data;
     if (!d || d.source !== "thefactory-host" || d.bridgeNonce !== NONCE) return;
     if (d.mode === "off" || d.mode === "pick" || d.mode === "record" || d.mode === "assert") {

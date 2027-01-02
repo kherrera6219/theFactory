@@ -10,7 +10,10 @@
 use std::path::{Path, PathBuf};
 use std::ptr;
 
-use runtime_core::is_valid_installation_id;
+use runtime_core::{
+    is_valid_installation_id, parse_job_descriptor, validate_job_descriptor, JobDescriptor,
+    JobValidationError,
+};
 use thiserror::Error;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, LUID};
 use windows_sys::Win32::Security::{
@@ -62,6 +65,31 @@ pub enum BrokerError {
     InvalidPath { path: String, reason: &'static str },
     #[error("broker hardening `{op}` failed with Win32 error {win32_error}")]
     HardeningWin32 { op: &'static str, win32_error: u32 },
+    #[error("job VM contract rejected: {0}")]
+    InvalidJobContract(#[from] JobValidationError),
+}
+
+/// Validates a sibling-VM [`JobDescriptor`] before any broker-side provisioning.
+///
+/// # Errors
+///
+/// Returns [`BrokerError::InvalidJobContract`] if the descriptor violates
+/// `04.1` isolation, `GAP-24`, `GAP-26`, or `AUD-16` policies.
+pub fn validate_job_vm_descriptor(descriptor: &JobDescriptor) -> Result<(), BrokerError> {
+    validate_job_descriptor(descriptor)?;
+    Ok(())
+}
+
+/// Parses and validates a sibling-VM job descriptor JSON payload.
+///
+/// # Errors
+///
+/// Returns [`BrokerError::InvalidJobContract`] if deserialization or policy
+/// validation fails.
+pub fn validate_job_vm_json(raw: &str) -> Result<JobDescriptor, BrokerError> {
+    let descriptor = parse_job_descriptor(raw)?;
+    validate_job_descriptor(&descriptor)?;
+    Ok(descriptor)
 }
 
 /// Returns the required service SID isolation type (`SERVICE_SID_TYPE_RESTRICTED`).

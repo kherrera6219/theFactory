@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { NextRequest } from "next/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clearLocalSharedStateForTest } from "../../../lib/server/shared-state-store";
 import { POST } from "../preview/route";
@@ -15,6 +15,7 @@ import {
   PREVIEW_INSPECTOR_ASSET_NAME,
   sanitizePickedElement,
   sanitizeRecordedStep,
+  validatePreviewTargetOrigin,
 } from "./preview-inspector-bridge";
 import {
   clearAllPreviewSessionsForTest,
@@ -105,10 +106,52 @@ describe("preview-inspector-bridge security & asset virtual route", () => {
     expect(normalStep?.expected_text).toBe("Order Confirmed");
   });
 
-  it("validates 128-bit bridge nonce and injects virtual script only when inspectorEnabled", () => {
-    expect(() => buildPreviewInspectorBridgeScript("not-hex")).toThrow(/Invalid preview inspector/);
-    const script = buildPreviewInspectorBridgeScript(validNonce);
+  it("validates 128-bit bridge nonce and exact targetOrigin, eliminating wildcard postMessage", () => {
+    const validOrigin = "http://127.0.0.1:3100";
+    expect(() => buildPreviewInspectorBridgeScript("not-hex", validOrigin)).toThrow(
+      /Invalid preview inspector/,
+    );
+
+    // Reject wildcard, null, credentials, paths, queries, fragments, non-http(s), trailing slash, default port mismatch
+    for (const badOrigin of [
+      "",
+      "*",
+      "null",
+      "http://127.0.0.1:3100/",
+      "http://127.0.0.1:3100/path",
+      "http://127.0.0.1:3100?a=1",
+      "http://127.0.0.1:3100#frag",
+      "http://user:pass@127.0.0.1:3100",
+      "javascript:alert(1)",
+      "file:///tmp/index.html",
+      "ws://127.0.0.1:3100",
+      "http://127.0.0.1:80",
+      " http://127.0.0.1:3100",
+    ]) {
+      expect(() => validatePreviewTargetOrigin(badOrigin)).toThrow(
+        /Invalid preview inspector target origin/,
+      );
+      expect(() => buildPreviewInspectorBridgeScript(validNonce, badOrigin)).toThrow(
+        /Invalid preview inspector target origin/,
+      );
+    }
+
+    // Accept exact loopback http and caller-provided https origins
+    for (const goodOrigin of [
+      "http://127.0.0.1:3100",
+      "http://localhost:3100",
+      "http://[::1]:3100",
+      "https://mc.example.com",
+    ]) {
+      expect(validatePreviewTargetOrigin(goodOrigin)).toBe(goodOrigin);
+    }
+
+    const script = buildPreviewInspectorBridgeScript(validNonce, validOrigin);
     expect(script).toContain(validNonce);
+    expect(script).toContain(`var TARGET_ORIGIN = "${validOrigin}"`);
+    expect(script).toContain("}, TARGET_ORIGIN);");
+    expect(script).not.toContain('}, "*");');
+    expect(script).toContain("if (event.origin !== TARGET_ORIGIN) return;");
     expect(script).toContain("thefactory-preview-inspector");
     expect(script).toContain("attachShadow");
 
@@ -131,7 +174,75 @@ describe("preview-inspector-bridge security & asset virtual route", () => {
     expect(optInHtml).toContain(`/base/${PREVIEW_INSPECTOR_ASSET_NAME}?nonce=${validNonce}`);
   });
 
-  it("serves virtual __thefactory_inspector.js and rewritten HTML under strict sandbox CSP without allow-same-origin", async () => {
+  it("executes bridge script enforcing exact targetOrigin on incoming and outgoing postMessage", () => {
+    const allowedOrigin = "http://127.0.0.1:3100";
+    const script = buildPreviewInspectorBridgeScript(validNonce, allowedOrigin);
+    const parentPostMessage = vi.fn();
+    const listeners = new Map<string, Array<(event: unknown) => void>>();
+    const docListeners = new Map<string, Array<(event: unknown) => void>>();
+    const fakeParent = { postMessage: parentPostMessage };
+    const fakeWindow = {
+      parent: fakeParent,
+      addEventListener(type: string, fn: (event: unknown) => void) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+    };
+    const fakeDocument = {
+      body: null,
+      addEventListener(type: string, fn: (event: unknown) => void) {
+        const list = docListeners.get(type) ?? [];
+        list.push(fn);
+        docListeners.set(type, list);
+      },
+    };
+
+    const run = new Function("window", "document", script);
+    run(fakeWindow, fakeDocument);
+
+    // Initial bridge_ready uses exact allowedOrigin (never "*")
+    expect(parentPostMessage).toHaveBeenCalledTimes(1);
+    expect(parentPostMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: "thefactory-preview-inspector",
+        bridgeNonce: validNonce,
+        kind: "bridge_ready",
+      }),
+      allowedOrigin,
+    );
+
+    const onMessage = listeners.get("message")?.[0];
+    expect(onMessage).toBeDefined();
+
+    // Reject wrong origin even when source and nonce match
+    parentPostMessage.mockClear();
+    onMessage!({
+      source: fakeParent,
+      origin: "https://evil.example",
+      data: { source: "thefactory-host", bridgeNonce: validNonce, mode: "pick" },
+    });
+    expect(parentPostMessage).not.toHaveBeenCalled();
+
+    // Accept exact targetOrigin + source + nonce, and ack to exact targetOrigin
+    onMessage!({
+      source: fakeParent,
+      origin: allowedOrigin,
+      data: { source: "thefactory-host", bridgeNonce: validNonce, mode: "pick" },
+    });
+    expect(parentPostMessage).toHaveBeenCalledTimes(1);
+    expect(parentPostMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: "thefactory-preview-inspector",
+        bridgeNonce: validNonce,
+        kind: "mode_ack",
+        payload: { mode: "pick" },
+      }),
+      allowedOrigin,
+    );
+  });
+
+  it("serves virtual __thefactory_inspector.js with exact request origin and rejects spoofed Host headers", async () => {
     const startRes = await POST(
       new NextRequest("http://127.0.0.1:3100/api/local/preview", {
         method: "POST",
@@ -140,7 +251,8 @@ describe("preview-inspector-bridge security & asset virtual route", () => {
       }),
     );
     expect(startRes.status).toBe(200);
-    const session = (await startRes.json()) as { entryUrl: string };
+    const session = (await startRes.json()) as { entryUrl: string; kind: string };
+    expect(session.kind).toBe("static");
     const token = session.entryUrl.split("/")[4]!;
 
     // Bad nonce rejected with 400
@@ -152,10 +264,41 @@ describe("preview-inspector-bridge security & asset virtual route", () => {
     );
     expect(badJsRes.status).toBe(400);
 
-    // Valid nonce returns JS with PREVIEW_CSP (no allow-same-origin)
+    // Spoofed/untrusted Host header rejected with 403
+    const spoofHostRes = await GET_ASSET(
+      new NextRequest(
+        `http://127.0.0.1:3100/api/local/preview/${token}/${missionId}/${PREVIEW_INSPECTOR_ASSET_NAME}?nonce=${validNonce}`,
+        { headers: { host: "evil.example:3100" } },
+      ),
+      { params: Promise.resolve({ token, missionId, asset: [PREVIEW_INSPECTOR_ASSET_NAME] }) },
+    );
+    expect(spoofHostRes.status).toBe(403);
+
+    // Spoofed loopback port rejected with 403
+    const spoofPortRes = await GET_ASSET(
+      new NextRequest(
+        `http://127.0.0.1:3100/api/local/preview/${token}/${missionId}/${PREVIEW_INSPECTOR_ASSET_NAME}?nonce=${validNonce}`,
+        { headers: { host: "127.0.0.1:9999" } },
+      ),
+      { params: Promise.resolve({ token, missionId, asset: [PREVIEW_INSPECTOR_ASSET_NAME] }) },
+    );
+    expect(spoofPortRes.status).toBe(403);
+
+    // Untrusted request URL host rejected with 403
+    const untrustedOriginRes = await GET_ASSET(
+      new NextRequest(
+        `https://attacker.example/api/local/preview/${token}/${missionId}/${PREVIEW_INSPECTOR_ASSET_NAME}?nonce=${validNonce}`,
+      ),
+      { params: Promise.resolve({ token, missionId, asset: [PREVIEW_INSPECTOR_ASSET_NAME] }) },
+    );
+    expect(untrustedOriginRes.status).toBe(403);
+
+    // Valid nonce returns JS with PREVIEW_CSP (no allow-same-origin) and exact TARGET_ORIGIN
+    // (preserving 127.0.0.1 when Host header matches loopback alias of NextRequest's normalized localhost)
     const jsRes = await GET_ASSET(
       new NextRequest(
         `http://127.0.0.1:3100/api/local/preview/${token}/${missionId}/${PREVIEW_INSPECTOR_ASSET_NAME}?nonce=${validNonce}`,
+        { headers: { host: "127.0.0.1:3100" } },
       ),
       { params: Promise.resolve({ token, missionId, asset: [PREVIEW_INSPECTOR_ASSET_NAME] }) },
     );
@@ -164,7 +307,10 @@ describe("preview-inspector-bridge security & asset virtual route", () => {
     const csp = jsRes.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("sandbox allow-scripts allow-forms allow-pointer-lock allow-modals;");
     expect(csp).not.toContain("allow-same-origin");
-    expect(await jsRes.text()).toContain(validNonce);
+    const jsBody = await jsRes.text();
+    expect(jsBody).toContain(validNonce);
+    expect(jsBody).toContain('var TARGET_ORIGIN = "http://127.0.0.1:3100"');
+    expect(jsBody).not.toContain('}, "*");');
 
     // Opt-in HTML request with __tf_inspector=1&__tf_nonce=... embeds virtual script tag
     const htmlRes = await GET_ASSET(

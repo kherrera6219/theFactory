@@ -10,10 +10,13 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use runtime_core::{
-    is_valid_installation_id, parse_manifest, parse_request_bytes, plan_ordered_drain, read_frame,
-    redact_diagnostics, validate_manifest, write_frame, DrainPlan, ErrorCode, ManifestError,
-    ManifestSummary, ProtocolError, RuntimeResponse, RuntimeState, RuntimeStateMachine,
-    ShutdownPlanError, Verb, PIPE_PREFIX,
+    extract_tar_file_to_quarantine, is_valid_installation_id, parse_job_descriptor, parse_manifest,
+    parse_request_bytes, plan_ordered_drain, read_frame, reconcile_orphan_jobs, redact_diagnostics,
+    validate_job_descriptor, validate_manifest, write_frame, DrainPlan, ErrorCode, JobDescriptor,
+    JobLifecycleError, JobValidationError, ManifestError, ManifestSummary,
+    OrphanReconciliationReport, ProtocolError, QuarantineError, QuarantineLimits,
+    QuarantineReceipt, RuntimeResponse, RuntimeState, RuntimeStateMachine, ShutdownPlanError, Verb,
+    PIPE_PREFIX,
 };
 use runtime_windows::{
     allocate_live_endpoints, collect_probe_snapshot, harden_dll_search_path,
@@ -48,6 +51,12 @@ pub enum SupervisorError {
     Manifest(#[from] ManifestError),
     #[error("shutdown plan error: {0}")]
     ShutdownPlan(#[from] ShutdownPlanError),
+    #[error("job contract error: {0}")]
+    JobContract(#[from] JobValidationError),
+    #[error("quarantine extraction error: {0}")]
+    Quarantine(#[from] QuarantineError),
+    #[error("job lifecycle error: {0}")]
+    JobLifecycle(#[from] JobLifecycleError),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -89,6 +98,48 @@ pub fn plan_drain_file(path: &Path) -> Result<DrainPlan, SupervisorError> {
     let raw = read_capped_to_string(path, MAX_MANIFEST_FILE_BYTES)?;
     let manifest = parse_manifest(&raw)?;
     Ok(plan_ordered_drain(&manifest)?)
+}
+
+/// Parses and validates an ephemeral sibling-VM job descriptor JSON file (`04.1`).
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] if the file cannot be read, exceeds
+/// [`MAX_MANIFEST_FILE_BYTES`], or fails job contract validation.
+pub fn validate_job_file(path: &Path) -> Result<JobDescriptor, SupervisorError> {
+    let raw = read_capped_to_string(path, MAX_MANIFEST_FILE_BYTES)?;
+    let descriptor = parse_job_descriptor(&raw)?;
+    validate_job_descriptor(&descriptor)?;
+    Ok(descriptor)
+}
+
+/// Safely extracts a POSIX/USTAR tar archive into a fresh empty non-symlink
+/// quarantine directory (`04.4`, `AUD-04`, `GAP-25`).
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] if extraction violates any safety or size limit.
+pub fn extract_quarantine_file(
+    tar_path: &Path,
+    dest_dir: &Path,
+) -> Result<QuarantineReceipt, SupervisorError> {
+    Ok(extract_tar_file_to_quarantine(
+        tar_path,
+        dest_dir,
+        &QuarantineLimits::default(),
+    )?)
+}
+
+/// Reconciles orphaned `job-*` staging directories, disks, and state files
+/// inside `staging_root` (`04.3`, `04.4`).
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] on symlink escape, containment failure, or I/O error.
+pub fn reconcile_orphans_dir(
+    staging_root: &Path,
+) -> Result<OrphanReconciliationReport, SupervisorError> {
+    Ok(reconcile_orphan_jobs(staging_root)?)
 }
 
 /// Configuration for [`SupervisorService`].

@@ -88,18 +88,21 @@ def pytest_sessionfinish(session, exitstatus: int) -> None:
         if not name.startswith(".coverage.")
     }
 
-    # Clean up transient runtime outputs created by tests if they were not initially present
-    for transient_dir in ("backups", "output", "workspaces"):
-        p = _REPO_ROOT / transient_dir
-        if p.exists() and transient_dir not in _INITIAL_ROOT_ENTRIES:
-            try:
-                import shutil
-                if p.is_dir():
-                    shutil.rmtree(p, ignore_errors=True)
-                else:
-                    p.unlink(missing_ok=True)
-            except Exception:
-                pass
+    # Clean up transient runtime outputs created by tests if they were not initially present.
+    # Skip on pytest-xdist workers so an early-finishing worker cannot rmtree shared dirs
+    # (e.g. backups/) while sibling workers are still executing tests; the controller cleans up.
+    if not hasattr(session.config, "workerinput"):
+        for transient_dir in ("backups", "output", "workspaces"):
+            p = _REPO_ROOT / transient_dir
+            if p.exists() and transient_dir not in _INITIAL_ROOT_ENTRIES:
+                try:
+                    import shutil
+                    if p.is_dir():
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        p.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
     if leaked:
         raise RuntimeError(

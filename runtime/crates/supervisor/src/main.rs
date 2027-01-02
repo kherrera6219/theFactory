@@ -6,6 +6,9 @@
 //! - `--probe-json`: one-shot read-only host probe outputting schema-valid JSON.
 //! - `--validate-manifest <path>`: validate a Trusted VM service manifest JSON file.
 //! - `--plan-drain <path>`: emit the ordered 5-phase `<= 30_000 ms` drain schedule.
+//! - `--validate-job <json-path>`: validate an ephemeral sibling-VM job descriptor JSON file.
+//! - `--extract-quarantine <tar-path> <dest-dir>`: safely extract a tar archive into a fresh quarantine directory.
+//! - `--reconcile-orphans <staging-dir>`: clean up orphaned `job-*` staging directories and state files.
 //! - `--serve --install-id <id> --data-dir <dir> [--pipe-name <name>] [--manifest-sha256 <hex>]`:
 //!   detached single-owner IPC supervisor service.
 
@@ -15,16 +18,23 @@ use std::process::ExitCode;
 use runtime_core::{is_valid_sha256_hex, PIPE_PREFIX};
 use runtime_windows::harden_dll_search_path;
 use supervisor::{
-    plan_drain_file, run_probe_oneshot, validate_manifest_file, SupervisorConfig, SupervisorService,
+    extract_quarantine_file, plan_drain_file, reconcile_orphans_dir, run_probe_oneshot,
+    validate_job_file, validate_manifest_file, SupervisorConfig, SupervisorService,
 };
 
-const USAGE: &str = "usage: thefactory-supervisor --probe-json | --validate-manifest <path> | --plan-drain <path> | --serve --install-id <id> --data-dir <dir> [--pipe-name <name>] [--manifest-sha256 <hex>]";
+const USAGE: &str = "usage: thefactory-supervisor --probe-json | --validate-manifest <path> | --plan-drain <path> | --validate-job <json-path> | --extract-quarantine <tar-path> <dest-dir> | --reconcile-orphans <staging-dir> | --serve --install-id <id> --data-dir <dir> [--pipe-name <name>] [--manifest-sha256 <hex>]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum CliMode {
     ProbeJson,
     ValidateManifest(PathBuf),
     PlanDrain(PathBuf),
+    ValidateJob(PathBuf),
+    ExtractQuarantine {
+        tar_path: PathBuf,
+        dest_dir: PathBuf,
+    },
+    ReconcileOrphans(PathBuf),
     Serve {
         install_id: String,
         data_dir: PathBuf,
@@ -81,9 +91,62 @@ fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
             }
             Ok(CliMode::PlanDrain(PathBuf::from(path)))
         }
+        "--validate-job" => {
+            if args.len() != 2 {
+                return Err("--validate-job requires exactly one <json-path>".to_owned());
+            }
+            let path = args
+                .get(1)
+                .ok_or_else(|| "--validate-job requires <json-path>".to_owned())?;
+            if path.is_empty() || path.starts_with("--") {
+                return Err(format!("--validate-job requires <json-path>, got `{path}`"));
+            }
+            Ok(CliMode::ValidateJob(PathBuf::from(path)))
+        }
+        "--extract-quarantine" => {
+            if args.len() != 3 {
+                return Err(
+                    "--extract-quarantine requires exactly <tar-path> <dest-dir>".to_owned(),
+                );
+            }
+            let tar_path = args
+                .get(1)
+                .ok_or_else(|| "--extract-quarantine requires <tar-path>".to_owned())?;
+            let dest_dir = args
+                .get(2)
+                .ok_or_else(|| "--extract-quarantine requires <dest-dir>".to_owned())?;
+            if tar_path.is_empty() || tar_path.starts_with("--") {
+                return Err(format!(
+                    "--extract-quarantine requires <tar-path>, got `{tar_path}`"
+                ));
+            }
+            if dest_dir.is_empty() || dest_dir.starts_with("--") {
+                return Err(format!(
+                    "--extract-quarantine requires <dest-dir>, got `{dest_dir}`"
+                ));
+            }
+            Ok(CliMode::ExtractQuarantine {
+                tar_path: PathBuf::from(tar_path),
+                dest_dir: PathBuf::from(dest_dir),
+            })
+        }
+        "--reconcile-orphans" => {
+            if args.len() != 2 {
+                return Err("--reconcile-orphans requires exactly one <staging-dir>".to_owned());
+            }
+            let path = args
+                .get(1)
+                .ok_or_else(|| "--reconcile-orphans requires <staging-dir>".to_owned())?;
+            if path.is_empty() || path.starts_with("--") {
+                return Err(format!(
+                    "--reconcile-orphans requires <staging-dir>, got `{path}`"
+                ));
+            }
+            Ok(CliMode::ReconcileOrphans(PathBuf::from(path)))
+        }
         "--serve" => parse_serve_args(args.get(1..).unwrap_or(&[])),
         _ => Err(
-            "unknown mode; expected --probe-json, --validate-manifest, --plan-drain, or --serve"
+            "unknown mode; expected --probe-json, --validate-manifest, --plan-drain, --validate-job, --extract-quarantine, --reconcile-orphans, or --serve"
                 .to_owned(),
         ),
     }
@@ -193,6 +256,36 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        CliMode::ValidateJob(path) => match validate_job_file(&path) {
+            Ok(descriptor) => {
+                emit_json(serde_json::to_string_pretty(&descriptor), "job descriptor")
+            }
+            Err(err) => {
+                eprintln!("job validation failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        CliMode::ExtractQuarantine { tar_path, dest_dir } => {
+            match extract_quarantine_file(&tar_path, &dest_dir) {
+                Ok(receipt) => {
+                    emit_json(serde_json::to_string_pretty(&receipt), "quarantine receipt")
+                }
+                Err(err) => {
+                    eprintln!("quarantine extraction failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        CliMode::ReconcileOrphans(path) => match reconcile_orphans_dir(&path) {
+            Ok(report) => emit_json(
+                serde_json::to_string_pretty(&report),
+                "orphan reconciliation report",
+            ),
+            Err(err) => {
+                eprintln!("orphan reconciliation failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
         CliMode::Serve {
             install_id,
             data_dir,
@@ -242,6 +335,28 @@ mod tests {
         assert!(parse_cli_args(&s(&["--validate-manifest", "a.json", "b.json"])).is_err());
         assert!(parse_cli_args(&s(&["--plan-drain", "a.json", "extra"])).is_err());
         assert!(parse_cli_args(&s(&["--plan-drain", "--serve"])).is_err());
+        assert!(parse_cli_args(&s(&["--validate-job"])).is_err());
+        assert!(parse_cli_args(&s(&["--validate-job", "a.json", "b.json"])).is_err());
+        assert!(parse_cli_args(&s(&["--validate-job", "--serve"])).is_err());
+        assert!(parse_cli_args(&s(&["--extract-quarantine", "a.tar"])).is_err());
+        assert!(parse_cli_args(&s(&["--extract-quarantine", "a.tar", "--bad"])).is_err());
+        assert!(parse_cli_args(&s(&["--reconcile-orphans"])).is_err());
+        assert!(parse_cli_args(&s(&["--reconcile-orphans", "dir1", "dir2"])).is_err());
+        assert_eq!(
+            parse_cli_args(&s(&["--validate-job", "job.json"])),
+            Ok(CliMode::ValidateJob(PathBuf::from("job.json")))
+        );
+        assert_eq!(
+            parse_cli_args(&s(&["--extract-quarantine", "a.tar", "dest"])),
+            Ok(CliMode::ExtractQuarantine {
+                tar_path: PathBuf::from("a.tar"),
+                dest_dir: PathBuf::from("dest"),
+            })
+        );
+        assert_eq!(
+            parse_cli_args(&s(&["--reconcile-orphans", "staging"])),
+            Ok(CliMode::ReconcileOrphans(PathBuf::from("staging")))
+        );
 
         // Missing value / flag-as-value / trailing --pipe-name.
         assert!(parse_cli_args(&s(&["--serve", "--install-id", "--data-dir", r"C:\tmp"])).is_err());

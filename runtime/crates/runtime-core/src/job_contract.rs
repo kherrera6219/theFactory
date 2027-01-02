@@ -1,0 +1,1002 @@
+//! Ephemeral sibling-VM job contract types and fail-closed validator (`04.1`,
+//! `GAP-24`, `GAP-26`, `AUD-16`).
+//!
+//! Mirrors `contracts/runtime/v1/job-contract.schema.json`.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::protocol::{is_valid_installation_id, is_valid_sha256_hex};
+
+/// Canonical job contract schema version.
+pub const JOB_CONTRACT_SCHEMA_VERSION: &str = "1.0.0";
+
+/// Required unprivileged guest UID (parity with `SANDBOX_SECURITY_FLAGS`).
+pub const JOB_REQUIRED_UID: u32 = 65_534;
+/// Required unprivileged guest GID (parity with `SANDBOX_SECURITY_FLAGS`).
+pub const JOB_REQUIRED_GID: u32 = 65_534;
+/// Required swap limit in MiB (swap disabled).
+pub const JOB_REQUIRED_SWAP_MB: u64 = 0;
+/// Maximum permitted PIDs inside a job VM.
+pub const JOB_MAX_PIDS: u32 = 256;
+/// Required soft `RLIMIT_NOFILE`.
+pub const JOB_REQUIRED_NOFILE_SOFT: u32 = 1_024;
+/// Required hard `RLIMIT_NOFILE`.
+pub const JOB_REQUIRED_NOFILE_HARD: u32 = 2_048;
+/// Required `RLIMIT_NPROC`.
+pub const JOB_REQUIRED_NPROC: u32 = 512;
+/// Required `RLIMIT_CORE` in bytes (core dumps disabled).
+pub const JOB_REQUIRED_CORE_BYTES: u64 = 0;
+/// Maximum permitted `RLIMIT_FSIZE` in MiB.
+pub const JOB_MAX_FSIZE_MB: u64 = 64;
+/// Maximum permitted `/tmp` tmpfs size in MiB.
+pub const JOB_MAX_TMP_MB: u64 = 64;
+/// Maximum permitted vCPUs per job VM.
+pub const JOB_MAX_VCPUS: u32 = 4;
+/// Minimum permitted RAM per job VM in MiB.
+pub const JOB_MIN_MEMORY_MB: u64 = 64;
+/// Maximum permitted RAM per job VM (and sum of multi-service RAM) in MiB.
+pub const JOB_MAX_MEMORY_MB: u64 = 3_072;
+/// Maximum permitted wall-clock timeout in seconds.
+pub const JOB_MAX_TIMEOUT_SECONDS: u32 = 60;
+/// Maximum permitted output cap per pipe (4 MiB).
+pub const JOB_MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
+/// Maximum number of services in a `multi_service` job VM.
+pub const JOB_MAX_MULTI_SERVICES: usize = 6;
+/// Maximum number of internal DNS entries in a `multi_service` job VM.
+pub const JOB_MAX_DNS_NAMES: usize = 6;
+/// Minimum guest port allowed for live preview.
+pub const LIVE_PREVIEW_MIN_PORT: u16 = 1_024;
+/// Maximum TTL (seconds) for a live-preview `vsock_loopback` tunnel.
+pub const LIVE_PREVIEW_MAX_TTL_SECONDS: u32 = 900;
+
+/// Canonical `AUD-16` deny-list entries required on `internal_isolated_vswitch` jobs.
+/// Each tuple is `(label, accepted_representations)`.
+const REQUIRED_DENY_GROUPS: &[(&str, &[&str])] = &[
+    ("rfc1918_10", &["10.0.0.0/8"]),
+    ("rfc1918_172", &["172.16.0.0/12"]),
+    ("rfc1918_192", &["192.168.0.0/16"]),
+    ("ipv6_ula", &["fc00::/7"]),
+    ("ipv4_loopback", &["127.0.0.0/8"]),
+    ("ipv6_loopback", &["::1", "::1/128"]),
+    ("ipv4_link_local", &["169.254.0.0/16"]),
+    ("ipv6_link_local", &["fe80::/10"]),
+    ("imds_aws_gcp", &["169.254.169.254", "169.254.169.254/32"]),
+    ("imds_aws_ipv6", &["fd00:ec2::254", "fd00:ec2::254/128"]),
+    ("imds_azure", &["168.63.129.16", "168.63.129.16/32"]),
+    ("ipv4_multicast", &["224.0.0.0/4"]),
+    ("ipv6_multicast", &["ff00::/8"]),
+];
+
+/// Reserved Windows DOS device names rejected in snapshot/deps paths.
+const RESERVED_DOS_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Path components or suffixes associated with host keys/credentials.
+const FORBIDDEN_SECRET_SEGMENTS: &[&str] = &[
+    ".ssh",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    "authorized_keys",
+    "known_hosts",
+    "credentials",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".gnupg",
+    ".env",
+];
+
+/// File extensions associated with private keys or keystores.
+const FORBIDDEN_SECRET_EXTENSIONS: &[&str] =
+    &[".pem", ".key", ".pfx", ".p12", ".jks", ".keystore", ".kdbx"];
+
+/// Allowed internal DNS suffixes for `multi_service` jobs.
+const ALLOWED_INTERNAL_DNS_SUFFIXES: &[&str] = &[".internal", ".job.internal", ".local"];
+
+/// Returns the canonical `AUD-16` deny-list entries for `multi_service` jobs.
+#[must_use]
+pub fn canonical_multi_service_deny_cidrs() -> Vec<String> {
+    vec![
+        "10.0.0.0/8".to_owned(),
+        "172.16.0.0/12".to_owned(),
+        "192.168.0.0/16".to_owned(),
+        "fc00::/7".to_owned(),
+        "127.0.0.0/8".to_owned(),
+        "::1/128".to_owned(),
+        "169.254.0.0/16".to_owned(),
+        "fe80::/10".to_owned(),
+        "169.254.169.254/32".to_owned(),
+        "fd00:ec2::254/128".to_owned(),
+        "168.63.129.16/32".to_owned(),
+        "224.0.0.0/4".to_owned(),
+        "ff00::/8".to_owned(),
+    ]
+}
+
+/// Strictly sibling-VM topology (`GAP-24`: nested virtualization is forbidden).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobTopology {
+    SiblingVm,
+}
+
+/// Job execution mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobMode {
+    SingleService,
+    MultiService,
+}
+
+/// Job VM network isolation mode (`AUD-16`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobNetworkMode {
+    ZeroNics,
+    InternalIsolatedVswitch,
+}
+
+/// Transport allowed for `GAP-26` live preview tunnels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LivePreviewTransport {
+    VsockLoopback,
+}
+
+/// VM Isolation Parity resource and privilege floors (`04.1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobResourceBudget {
+    pub uid: u32,
+    pub gid: u32,
+    pub swap_mb: u64,
+    pub pids_max: u32,
+    pub nofile_soft: u32,
+    pub nofile_hard: u32,
+    pub nproc: u32,
+    pub core_bytes: u64,
+    pub fsize_mb: u64,
+    pub tmp_mb: u64,
+    pub tmp_exec: bool,
+    pub vcpus: u32,
+    pub memory_mb: u64,
+    pub timeout_seconds: u32,
+    pub max_output_bytes: u64,
+}
+
+/// `AUD-16` deny-by-default job network policy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobNetworkPolicy {
+    pub mode: JobNetworkMode,
+    pub default_gateway: bool,
+    pub nat_enabled: bool,
+    pub allow_external_dns: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet_cidr: Option<String>,
+    pub deny_cidrs: Vec<String>,
+    pub dns_names: Vec<String>,
+}
+
+/// Individual service specification inside a job VM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobServiceSpec {
+    pub name: String,
+    pub memory_mb: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+}
+
+/// Optional `GAP-26` live preview tunnel specification (`vsock_loopback` only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LivePreviewSpec {
+    pub transport: LivePreviewTransport,
+    pub guest_port: u16,
+    pub ttl_seconds: u32,
+}
+
+/// Full ephemeral sibling-VM job descriptor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobDescriptor {
+    pub schema_version: String,
+    pub job_id: String,
+    pub workspace_id: String,
+    pub installation_id: String,
+    pub topology: JobTopology,
+    pub mode: JobMode,
+    pub pack_id: String,
+    pub toolchain_digest: String,
+    pub input_snapshot_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deps_bundle_path: Option<String>,
+    pub resources: JobResourceBudget,
+    pub network: JobNetworkPolicy,
+    pub services: Vec<JobServiceSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_preview: Option<LivePreviewSpec>,
+}
+
+/// Structured outcome of a completed job VM execution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobResult {
+    pub schema_version: String,
+    pub job_id: String,
+    pub exit_code: i32,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    pub stdout: String,
+    pub stderr: String,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quarantine_sha256: Option<String>,
+}
+
+/// Validation errors returned when parsing or validating a [`JobDescriptor`].
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum JobValidationError {
+    #[error("failed to parse job descriptor JSON: {0}")]
+    ParseError(String),
+    #[error(
+        "unsupported job contract schema_version `{0}` (expected `{JOB_CONTRACT_SCHEMA_VERSION}`)"
+    )]
+    UnsupportedSchemaVersion(String),
+    #[error("invalid identifier for `{field}`: `{value}`")]
+    InvalidIdentifier { field: &'static str, value: String },
+    #[error("invalid toolchain_digest `{0}` (expected `sha256:<64 lowercase hex>`)")]
+    InvalidToolchainDigest(String),
+    #[error("rejected `{field}` path `{path}`: {reason}")]
+    InvalidMountPath {
+        field: &'static str,
+        path: String,
+        reason: &'static str,
+    },
+    #[error("resource budget violation for `{field}`: {reason}")]
+    ResourcePolicyViolation {
+        field: &'static str,
+        reason: &'static str,
+    },
+    #[error("network policy violation: {0}")]
+    NetworkPolicyViolation(String),
+    #[error("service policy violation: {0}")]
+    ServicePolicyViolation(String),
+    #[error("live_preview policy violation: {0}")]
+    LivePreviewViolation(String),
+}
+
+fn validate_opaque_id(field: &'static str, value: &str) -> Result<(), JobValidationError> {
+    if !is_valid_installation_id(value) {
+        return Err(JobValidationError::InvalidIdentifier {
+            field,
+            value: value.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn is_reserved_dos_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or(segment);
+    let upper = stem.to_ascii_uppercase();
+    RESERVED_DOS_NAMES.contains(&upper.as_str())
+}
+
+fn validate_ro_snapshot_path(field: &'static str, raw: &str) -> Result<(), JobValidationError> {
+    let reject = |reason: &'static str| JobValidationError::InvalidMountPath {
+        field,
+        path: raw.to_owned(),
+        reason,
+    };
+    if raw.is_empty() {
+        return Err(reject("path must not be empty"));
+    }
+    if raw.chars().count() >= 240 {
+        return Err(reject("path length must be < 240 characters"));
+    }
+    if raw.chars().any(char::is_control) {
+        return Err(reject("control characters are forbidden"));
+    }
+    if raw.starts_with(r"\\?\")
+        || raw.starts_with(r"\\.\")
+        || raw.starts_with(r"\\")
+        || raw.starts_with("//")
+    {
+        return Err(reject("UNC or Windows device prefix is forbidden"));
+    }
+    if raw.starts_with('/') || raw.starts_with('\\') {
+        return Err(reject("absolute path is forbidden"));
+    }
+    if raw.contains('\\') {
+        return Err(reject("backslash path separator is forbidden"));
+    }
+    if raw.contains(':') {
+        return Err(reject(
+            "drive mount or NTFS alternate data stream is forbidden",
+        ));
+    }
+
+    for segment in raw.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(reject("empty, dot, or parent-traversal segment forbidden"));
+        }
+        if segment.ends_with('.') || segment.ends_with(' ') {
+            return Err(reject("trailing dot or space in path segment is forbidden"));
+        }
+        if segment
+            .chars()
+            .any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+        {
+            return Err(reject("illegal Windows filename character in path"));
+        }
+        if is_reserved_dos_name(segment) {
+            return Err(reject("reserved DOS device name in path"));
+        }
+        let lower = segment.to_ascii_lowercase();
+        if FORBIDDEN_SECRET_SEGMENTS.contains(&lower.as_str())
+            || FORBIDDEN_SECRET_EXTENSIONS
+                .iter()
+                .any(|ext| lower.ends_with(ext))
+        {
+            return Err(reject("key or credential file pattern is forbidden"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_toolchain_digest(digest: &str) -> Result<(), JobValidationError> {
+    let Some(hex) = digest.strip_prefix("sha256:") else {
+        return Err(JobValidationError::InvalidToolchainDigest(
+            digest.to_owned(),
+        ));
+    };
+    if !is_valid_sha256_hex(hex) {
+        return Err(JobValidationError::InvalidToolchainDigest(
+            digest.to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_resources(r: &JobResourceBudget) -> Result<(), JobValidationError> {
+    let fail = |field: &'static str, reason: &'static str| {
+        Err(JobValidationError::ResourcePolicyViolation { field, reason })
+    };
+    if r.uid != JOB_REQUIRED_UID {
+        return fail("uid", "must equal 65534");
+    }
+    if r.gid != JOB_REQUIRED_GID {
+        return fail("gid", "must equal 65534");
+    }
+    if r.swap_mb != JOB_REQUIRED_SWAP_MB {
+        return fail("swap_mb", "must equal 0");
+    }
+    if r.pids_max == 0 || r.pids_max > JOB_MAX_PIDS {
+        return fail("pids_max", "must be in 1..=256");
+    }
+    if r.nofile_soft != JOB_REQUIRED_NOFILE_SOFT {
+        return fail("nofile_soft", "must equal 1024");
+    }
+    if r.nofile_hard != JOB_REQUIRED_NOFILE_HARD {
+        return fail("nofile_hard", "must equal 2048");
+    }
+    if r.nproc != JOB_REQUIRED_NPROC {
+        return fail("nproc", "must equal 512");
+    }
+    if r.core_bytes != JOB_REQUIRED_CORE_BYTES {
+        return fail("core_bytes", "must equal 0");
+    }
+    if r.fsize_mb == 0 || r.fsize_mb > JOB_MAX_FSIZE_MB {
+        return fail("fsize_mb", "must be in 1..=64");
+    }
+    if r.tmp_mb == 0 || r.tmp_mb > JOB_MAX_TMP_MB {
+        return fail("tmp_mb", "must be in 1..=64");
+    }
+    if !r.tmp_exec {
+        return fail("tmp_exec", "must be true for compiled language builds");
+    }
+    if r.vcpus == 0 || r.vcpus > JOB_MAX_VCPUS {
+        return fail("vcpus", "must be in 1..=4");
+    }
+    if r.memory_mb < JOB_MIN_MEMORY_MB || r.memory_mb > JOB_MAX_MEMORY_MB {
+        return fail("memory_mb", "must be in 64..=3072");
+    }
+    if r.timeout_seconds == 0 || r.timeout_seconds > JOB_MAX_TIMEOUT_SECONDS {
+        return fail("timeout_seconds", "must be in 1..=60");
+    }
+    if r.max_output_bytes == 0 || r.max_output_bytes > JOB_MAX_OUTPUT_BYTES {
+        return fail("max_output_bytes", "must be in 1..=4194304");
+    }
+    Ok(())
+}
+
+fn is_valid_internal_dns_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 63 {
+        return false;
+    }
+    if name.starts_with('-') || name.ends_with('-') || name.starts_with('.') || name.ends_with('.')
+    {
+        return false;
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+    {
+        return false;
+    }
+    // Reject bare IPv4 literals.
+    if name.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return false;
+    }
+    if name.contains('.') {
+        ALLOWED_INTERNAL_DNS_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+    } else {
+        true
+    }
+}
+
+fn is_plausible_cidr(raw: &str) -> bool {
+    let Some((addr, prefix_str)) = raw.split_once('/') else {
+        return false;
+    };
+    if addr.is_empty() || prefix_str.is_empty() || prefix_str.contains('/') {
+        return false;
+    }
+    let Ok(prefix) = prefix_str.parse::<u8>() else {
+        return false;
+    };
+    if addr.parse::<std::net::Ipv4Addr>().is_ok() {
+        prefix <= 32
+    } else {
+        addr.parse::<std::net::Ipv6Addr>().is_ok() && prefix <= 128
+    }
+}
+
+fn validate_network(mode: JobMode, net: &JobNetworkPolicy) -> Result<(), JobValidationError> {
+    if net.default_gateway {
+        return Err(JobValidationError::NetworkPolicyViolation(
+            "default_gateway must be false".to_owned(),
+        ));
+    }
+    if net.nat_enabled {
+        return Err(JobValidationError::NetworkPolicyViolation(
+            "nat_enabled must be false".to_owned(),
+        ));
+    }
+    if net.allow_external_dns {
+        return Err(JobValidationError::NetworkPolicyViolation(
+            "allow_external_dns must be false".to_owned(),
+        ));
+    }
+
+    match mode {
+        JobMode::SingleService => {
+            if net.mode != JobNetworkMode::ZeroNics {
+                return Err(JobValidationError::NetworkPolicyViolation(
+                    "single_service jobs must use mode `zero_nics`".to_owned(),
+                ));
+            }
+            if !net.dns_names.is_empty() {
+                return Err(JobValidationError::NetworkPolicyViolation(
+                    "single_service jobs must declare zero dns_names".to_owned(),
+                ));
+            }
+            if net.subnet_cidr.is_some() {
+                return Err(JobValidationError::NetworkPolicyViolation(
+                    "zero_nics jobs must not declare subnet_cidr".to_owned(),
+                ));
+            }
+        }
+        JobMode::MultiService => {
+            if net.mode != JobNetworkMode::InternalIsolatedVswitch {
+                return Err(JobValidationError::NetworkPolicyViolation(
+                    "multi_service jobs must use mode `internal_isolated_vswitch`".to_owned(),
+                ));
+            }
+            let Some(subnet) = net.subnet_cidr.as_deref() else {
+                return Err(JobValidationError::NetworkPolicyViolation(
+                    "multi_service jobs must declare an isolated subnet_cidr".to_owned(),
+                ));
+            };
+            if !is_plausible_cidr(subnet) {
+                return Err(JobValidationError::NetworkPolicyViolation(format!(
+                    "invalid subnet_cidr `{subnet}`"
+                )));
+            }
+            if net.dns_names.len() > JOB_MAX_DNS_NAMES {
+                return Err(JobValidationError::NetworkPolicyViolation(format!(
+                    "dns_names length {} exceeds maximum {JOB_MAX_DNS_NAMES}",
+                    net.dns_names.len()
+                )));
+            }
+            let mut seen_dns = BTreeSet::new();
+            for dns in &net.dns_names {
+                if !is_valid_internal_dns_name(dns) {
+                    return Err(JobValidationError::NetworkPolicyViolation(format!(
+                        "external or invalid dns_name rejected: `{dns}`"
+                    )));
+                }
+                if !seen_dns.insert(dns.as_str()) {
+                    return Err(JobValidationError::NetworkPolicyViolation(format!(
+                        "duplicate dns_name `{dns}`"
+                    )));
+                }
+            }
+            let deny_set: BTreeSet<String> = net
+                .deny_cidrs
+                .iter()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .collect();
+            for (group, accepted) in REQUIRED_DENY_GROUPS {
+                if !accepted.iter().any(|entry| deny_set.contains(*entry)) {
+                    return Err(JobValidationError::NetworkPolicyViolation(format!(
+                        "multi_service deny_cidrs missing required AUD-16 block `{group}`"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_services(
+    mode: JobMode,
+    services: &[JobServiceSpec],
+    vm_memory_mb: u64,
+) -> Result<(), JobValidationError> {
+    match mode {
+        JobMode::SingleService => {
+            if services.len() > 1 {
+                return Err(JobValidationError::ServicePolicyViolation(
+                    "single_service jobs allow at most 1 service entry".to_owned(),
+                ));
+            }
+        }
+        JobMode::MultiService => {
+            if services.is_empty() || services.len() > JOB_MAX_MULTI_SERVICES {
+                return Err(JobValidationError::ServicePolicyViolation(format!(
+                    "multi_service jobs require 1..={JOB_MAX_MULTI_SERVICES} services, got {}",
+                    services.len()
+                )));
+            }
+        }
+    }
+
+    let mut seen_names = BTreeSet::new();
+    let mut total_memory_mb = 0u64;
+    for svc in services {
+        validate_opaque_id("services.name", &svc.name)?;
+        if !seen_names.insert(svc.name.to_ascii_lowercase()) {
+            return Err(JobValidationError::ServicePolicyViolation(format!(
+                "duplicate service name `{}`",
+                svc.name
+            )));
+        }
+        if svc.memory_mb == 0 || svc.memory_mb > JOB_MAX_MEMORY_MB {
+            return Err(JobValidationError::ServicePolicyViolation(format!(
+                "service `{}` memory_mb must be in 1..={JOB_MAX_MEMORY_MB}",
+                svc.name
+            )));
+        }
+        if svc.port == Some(0) {
+            return Err(JobValidationError::ServicePolicyViolation(format!(
+                "service `{}` port must be in 1..=65535",
+                svc.name
+            )));
+        }
+        total_memory_mb = total_memory_mb
+            .checked_add(svc.memory_mb)
+            .ok_or_else(|| JobValidationError::ServicePolicyViolation("memory overflow".into()))?;
+    }
+
+    if total_memory_mb > JOB_MAX_MEMORY_MB {
+        return Err(JobValidationError::ServicePolicyViolation(format!(
+            "sum of service memory ({total_memory_mb} MiB) exceeds {JOB_MAX_MEMORY_MB} MiB ceiling"
+        )));
+    }
+    if total_memory_mb > vm_memory_mb {
+        return Err(JobValidationError::ServicePolicyViolation(format!(
+            "sum of service memory ({total_memory_mb} MiB) exceeds VM memory_mb ({vm_memory_mb} MiB)"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_live_preview(
+    preview: LivePreviewSpec,
+    network_mode: JobNetworkMode,
+) -> Result<(), JobValidationError> {
+    if network_mode != JobNetworkMode::ZeroNics {
+        return Err(JobValidationError::LivePreviewViolation(
+            "live_preview requires network.mode == `zero_nics`".to_owned(),
+        ));
+    }
+    if preview.transport != LivePreviewTransport::VsockLoopback {
+        return Err(JobValidationError::LivePreviewViolation(
+            "live_preview transport must be `vsock_loopback`".to_owned(),
+        ));
+    }
+    if preview.guest_port < LIVE_PREVIEW_MIN_PORT {
+        return Err(JobValidationError::LivePreviewViolation(format!(
+            "guest_port {} must be in {LIVE_PREVIEW_MIN_PORT}..=65535",
+            preview.guest_port
+        )));
+    }
+    if preview.ttl_seconds == 0 || preview.ttl_seconds > LIVE_PREVIEW_MAX_TTL_SECONDS {
+        return Err(JobValidationError::LivePreviewViolation(format!(
+            "ttl_seconds {} must be in 1..={LIVE_PREVIEW_MAX_TTL_SECONDS}",
+            preview.ttl_seconds
+        )));
+    }
+    Ok(())
+}
+
+/// Parses a JSON string into a [`JobDescriptor`] (rejecting unknown fields).
+///
+/// # Errors
+///
+/// Returns [`JobValidationError::ParseError`] if deserialization fails.
+pub fn parse_job_descriptor(raw: &str) -> Result<JobDescriptor, JobValidationError> {
+    serde_json::from_str(raw).map_err(|err| JobValidationError::ParseError(err.to_string()))
+}
+
+/// Validates a [`JobDescriptor`] against all `04.1`, `GAP-24`, `GAP-26`, and
+/// `AUD-16` fail-closed policies.
+///
+/// # Errors
+///
+/// Returns [`JobValidationError`] on the first policy violation.
+pub fn validate_job_descriptor(descriptor: &JobDescriptor) -> Result<(), JobValidationError> {
+    if descriptor.schema_version != JOB_CONTRACT_SCHEMA_VERSION {
+        return Err(JobValidationError::UnsupportedSchemaVersion(
+            descriptor.schema_version.clone(),
+        ));
+    }
+    validate_opaque_id("job_id", &descriptor.job_id)?;
+    validate_opaque_id("workspace_id", &descriptor.workspace_id)?;
+    validate_opaque_id("installation_id", &descriptor.installation_id)?;
+    validate_opaque_id("pack_id", &descriptor.pack_id)?;
+    // Topology is enum-constrained to SiblingVm at serde level (GAP-24).
+    let _ = descriptor.topology;
+    validate_toolchain_digest(&descriptor.toolchain_digest)?;
+    validate_ro_snapshot_path("input_snapshot_path", &descriptor.input_snapshot_path)?;
+    if let Some(deps) = descriptor.deps_bundle_path.as_deref() {
+        validate_ro_snapshot_path("deps_bundle_path", deps)?;
+    }
+    validate_resources(&descriptor.resources)?;
+    validate_network(descriptor.mode, &descriptor.network)?;
+    validate_services(
+        descriptor.mode,
+        &descriptor.services,
+        descriptor.resources.memory_mb,
+    )?;
+    if let Some(preview) = descriptor.live_preview {
+        validate_live_preview(preview, descriptor.network.mode)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn valid_single_service() -> JobDescriptor {
+        JobDescriptor {
+            schema_version: JOB_CONTRACT_SCHEMA_VERSION.to_owned(),
+            job_id: "job-alpha-01".to_owned(),
+            workspace_id: "ws-demo-01".to_owned(),
+            installation_id: "inst-alpha".to_owned(),
+            topology: JobTopology::SiblingVm,
+            mode: JobMode::SingleService,
+            pack_id: "rust-1.101".to_owned(),
+            toolchain_digest: format!("sha256:{}", "a".repeat(64)),
+            input_snapshot_path: "snapshots/ws-demo-01/input.tar".to_owned(),
+            deps_bundle_path: Some("deps/cargo-vendor.tar".to_owned()),
+            resources: JobResourceBudget {
+                uid: 65_534,
+                gid: 65_534,
+                swap_mb: 0,
+                pids_max: 256,
+                nofile_soft: 1_024,
+                nofile_hard: 2_048,
+                nproc: 512,
+                core_bytes: 0,
+                fsize_mb: 64,
+                tmp_mb: 64,
+                tmp_exec: true,
+                vcpus: 2,
+                memory_mb: 1_024,
+                timeout_seconds: 60,
+                max_output_bytes: JOB_MAX_OUTPUT_BYTES,
+            },
+            network: JobNetworkPolicy {
+                mode: JobNetworkMode::ZeroNics,
+                default_gateway: false,
+                nat_enabled: false,
+                allow_external_dns: false,
+                subnet_cidr: None,
+                deny_cidrs: Vec::new(),
+                dns_names: Vec::new(),
+            },
+            services: vec![JobServiceSpec {
+                name: "runner".to_owned(),
+                memory_mb: 512,
+                port: None,
+            }],
+            live_preview: Some(LivePreviewSpec {
+                transport: LivePreviewTransport::VsockLoopback,
+                guest_port: 3_000,
+                ttl_seconds: 300,
+            }),
+        }
+    }
+
+    fn valid_multi_service() -> JobDescriptor {
+        let mut d = valid_single_service();
+        d.mode = JobMode::MultiService;
+        d.resources.memory_mb = 2_048;
+        d.network = JobNetworkPolicy {
+            mode: JobNetworkMode::InternalIsolatedVswitch,
+            default_gateway: false,
+            nat_enabled: false,
+            allow_external_dns: false,
+            subnet_cidr: Some("10.200.1.0/24".to_owned()),
+            deny_cidrs: canonical_multi_service_deny_cidrs(),
+            dns_names: vec!["api.job.internal".to_owned(), "db.job.internal".to_owned()],
+        };
+        d.services = vec![
+            JobServiceSpec {
+                name: "api".to_owned(),
+                memory_mb: 1_024,
+                port: Some(8_080),
+            },
+            JobServiceSpec {
+                name: "db".to_owned(),
+                memory_mb: 1_024,
+                port: Some(5_432),
+            },
+        ];
+        d.live_preview = None;
+        d
+    }
+
+    #[test]
+    fn valid_single_and_multi_service_descriptors_pass() {
+        assert!(validate_job_descriptor(&valid_single_service()).is_ok());
+        assert!(validate_job_descriptor(&valid_multi_service()).is_ok());
+    }
+
+    #[test]
+    fn rejects_nested_virt_topology_and_unknown_fields() {
+        let mut val = serde_json::to_value(valid_single_service()).unwrap();
+        val.as_object_mut()
+            .unwrap()
+            .insert("topology".to_owned(), serde_json::json!("nested_vm"));
+        assert!(parse_job_descriptor(&val.to_string()).is_err());
+
+        let mut extra = serde_json::to_value(valid_single_service()).unwrap();
+        extra
+            .as_object_mut()
+            .unwrap()
+            .insert("privileged".to_owned(), serde_json::json!(true));
+        assert!(parse_job_descriptor(&extra.to_string()).is_err());
+    }
+
+    #[test]
+    fn rejects_unpinned_toolchain_digest_and_bad_schema_version() {
+        let mut d = valid_single_service();
+        d.toolchain_digest = "rust:latest".to_owned();
+        assert!(matches!(
+            validate_job_descriptor(&d),
+            Err(JobValidationError::InvalidToolchainDigest(_))
+        ));
+
+        d = valid_single_service();
+        d.toolchain_digest = format!("sha256:{}", "A".repeat(64));
+        assert!(matches!(
+            validate_job_descriptor(&d),
+            Err(JobValidationError::InvalidToolchainDigest(_))
+        ));
+
+        d = valid_single_service();
+        d.schema_version = "2.0.0".to_owned();
+        assert!(matches!(
+            validate_job_descriptor(&d),
+            Err(JobValidationError::UnsupportedSchemaVersion(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_unsafe_mount_paths() {
+        for bad in [
+            "",
+            r"C:\Users\alice\repo",
+            "/etc/passwd",
+            r"\\server\share\repo",
+            r"\\?\C:\repo",
+            "snapshots/../secrets",
+            "snapshots/file.txt:stream",
+            "snapshots/.ssh/id_rsa",
+            "snapshots/cert.pem",
+            "snapshots/.env",
+            "snapshots/CON.txt",
+            "snapshots/trailing.",
+            "snapshots/trailing ",
+            "snapshots/a\\b",
+        ] {
+            let mut d = valid_single_service();
+            d.input_snapshot_path = bad.to_owned();
+            assert!(
+                matches!(
+                    validate_job_descriptor(&d),
+                    Err(JobValidationError::InvalidMountPath { .. })
+                ),
+                "expected rejection for `{bad}`"
+            );
+        }
+    }
+
+    #[test]
+    fn enforces_vm_isolation_parity_floors() {
+        type Mutator = Box<dyn FnOnce(&mut JobResourceBudget)>;
+        let cases: Vec<(&str, Mutator)> = vec![
+            ("uid", Box::new(|r| r.uid = 0)),
+            ("gid", Box::new(|r| r.gid = 1000)),
+            ("swap_mb", Box::new(|r| r.swap_mb = 128)),
+            ("pids_max_0", Box::new(|r| r.pids_max = 0)),
+            ("pids_max_high", Box::new(|r| r.pids_max = 257)),
+            ("nofile_soft", Box::new(|r| r.nofile_soft = 2048)),
+            ("nofile_hard", Box::new(|r| r.nofile_hard = 4096)),
+            ("nproc", Box::new(|r| r.nproc = 1024)),
+            ("core_bytes", Box::new(|r| r.core_bytes = 1)),
+            ("fsize_mb", Box::new(|r| r.fsize_mb = 65)),
+            ("tmp_mb", Box::new(|r| r.tmp_mb = 65)),
+            ("tmp_exec", Box::new(|r| r.tmp_exec = false)),
+            ("vcpus", Box::new(|r| r.vcpus = 5)),
+            ("memory_low", Box::new(|r| r.memory_mb = 32)),
+            ("memory_high", Box::new(|r| r.memory_mb = 3_073)),
+            ("timeout", Box::new(|r| r.timeout_seconds = 61)),
+            (
+                "output",
+                Box::new(|r| r.max_output_bytes = JOB_MAX_OUTPUT_BYTES + 1),
+            ),
+        ];
+        for (label, mutate) in cases {
+            let mut d = valid_single_service();
+            mutate(&mut d.resources);
+            assert!(
+                matches!(
+                    validate_job_descriptor(&d),
+                    Err(JobValidationError::ResourcePolicyViolation { .. })
+                ),
+                "expected rejection for `{label}`"
+            );
+        }
+    }
+
+    #[test]
+    fn enforces_aud16_network_and_service_policies() {
+        let mut s = valid_single_service();
+        s.network.mode = JobNetworkMode::InternalIsolatedVswitch;
+        assert!(matches!(
+            validate_job_descriptor(&s),
+            Err(JobValidationError::NetworkPolicyViolation(_))
+        ));
+
+        let mut s2 = valid_single_service();
+        s2.network.dns_names = vec!["api".to_owned()];
+        assert!(matches!(
+            validate_job_descriptor(&s2),
+            Err(JobValidationError::NetworkPolicyViolation(_))
+        ));
+
+        // Multi-service missing IMDS deny entry fails.
+        let mut m = valid_multi_service();
+        m.network
+            .deny_cidrs
+            .retain(|c| !c.starts_with("169.254.169.254"));
+        assert!(matches!(
+            validate_job_descriptor(&m),
+            Err(JobValidationError::NetworkPolicyViolation(_))
+        ));
+
+        // Multi-service with external DNS fails.
+        let mut m2 = valid_multi_service();
+        m2.network.dns_names = vec!["evil.example.com".to_owned()];
+        assert!(matches!(
+            validate_job_descriptor(&m2),
+            Err(JobValidationError::NetworkPolicyViolation(_))
+        ));
+
+        // Multi-service with default gateway or NAT fails.
+        let mut m3 = valid_multi_service();
+        m3.network.default_gateway = true;
+        assert!(validate_job_descriptor(&m3).is_err());
+
+        let mut m4 = valid_multi_service();
+        m4.network.nat_enabled = true;
+        assert!(validate_job_descriptor(&m4).is_err());
+
+        // Multi-service with > 6 services fails.
+        let mut m5 = valid_multi_service();
+        m5.resources.memory_mb = 3_072;
+        m5.services = (0..7)
+            .map(|i| JobServiceSpec {
+                name: format!("svc-{i}"),
+                memory_mb: 128,
+                port: None,
+            })
+            .collect();
+        assert!(matches!(
+            validate_job_descriptor(&m5),
+            Err(JobValidationError::ServicePolicyViolation(_))
+        ));
+
+        // Multi-service with sum RAM > 3072 fails.
+        let mut m6 = valid_multi_service();
+        m6.resources.memory_mb = 3_072;
+        m6.services = vec![
+            JobServiceSpec {
+                name: "a".to_owned(),
+                memory_mb: 2_000,
+                port: None,
+            },
+            JobServiceSpec {
+                name: "b".to_owned(),
+                memory_mb: 1_200,
+                port: None,
+            },
+        ];
+        assert!(matches!(
+            validate_job_descriptor(&m6),
+            Err(JobValidationError::ServicePolicyViolation(_))
+        ));
+    }
+
+    #[test]
+    fn enforces_gap26_live_preview_policy() {
+        let mut m = valid_multi_service();
+        m.live_preview = Some(LivePreviewSpec {
+            transport: LivePreviewTransport::VsockLoopback,
+            guest_port: 3_000,
+            ttl_seconds: 60,
+        });
+        assert!(matches!(
+            validate_job_descriptor(&m),
+            Err(JobValidationError::LivePreviewViolation(_))
+        ));
+
+        let mut s = valid_single_service();
+        s.live_preview = Some(LivePreviewSpec {
+            transport: LivePreviewTransport::VsockLoopback,
+            guest_port: 80,
+            ttl_seconds: 60,
+        });
+        assert!(matches!(
+            validate_job_descriptor(&s),
+            Err(JobValidationError::LivePreviewViolation(_))
+        ));
+
+        s.live_preview = Some(LivePreviewSpec {
+            transport: LivePreviewTransport::VsockLoopback,
+            guest_port: 3_000,
+            ttl_seconds: 901,
+        });
+        assert!(matches!(
+            validate_job_descriptor(&s),
+            Err(JobValidationError::LivePreviewViolation(_))
+        ));
+    }
+}
