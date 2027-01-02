@@ -17,13 +17,14 @@ use runtime_core::{
     JobValidationError, ManifestError, ManifestSummary, MigrationStateError, MigrationStateRecord,
     OrphanReconciliationReport, ProtocolError, QuarantineError, QuarantineLimits,
     QuarantineReceipt, RuntimeResponse, RuntimeState, RuntimeStateMachine, ShutdownPlanError, Verb,
-    WorkspaceFenceLock, PIPE_PREFIX,
+    WorkspaceFenceLock, MAX_MIGRATION_STATE_FILE_BYTES, PIPE_PREFIX,
 };
 use runtime_windows::{
     allocate_live_endpoints, collect_probe_snapshot, harden_dll_search_path,
-    install_shutdown_handler, is_shutdown_requested, pipe_name_for_install, reset_shutdown_flag,
-    unwrap_dek_file_dpapi, wrap_dek_file_dpapi, write_endpoints_atomic, DpapiError,
-    ExclusiveInstallLock, LockError, PipeError, PipeServer, PipeSession,
+    install_shutdown_handler, is_shutdown_requested, pipe_name_for_install,
+    read_capped_utf8_strict, reset_shutdown_flag, unwrap_dek_file_dpapi, wrap_dek_file_dpapi,
+    write_endpoints_atomic, DpapiError, ExclusiveInstallLock, LockError, PipeError, PipeServer,
+    PipeSession,
 };
 use thiserror::Error;
 
@@ -158,7 +159,11 @@ pub fn reconcile_orphans_dir(
 ///
 /// Returns [`SupervisorError`] on any safety, parse, or invariant error.
 pub fn validate_migration_state_file(path: &Path) -> Result<MigrationStateRecord, SupervisorError> {
-    Ok(MigrationStateRecord::load(path)?)
+    let raw = read_capped_utf8_strict(path, MAX_MIGRATION_STATE_FILE_BYTES)?;
+    let record: MigrationStateRecord =
+        serde_json::from_str(&raw).map_err(MigrationStateError::Json)?;
+    record.validate()?;
+    Ok(record)
 }
 
 /// Loads a workspace fencing lock JSON file and checks whether `caller_owner`
@@ -173,7 +178,8 @@ pub fn check_workspace_fence_file(
     caller_owner: FenceOwner,
     min_epoch: u64,
 ) -> Result<WorkspaceFenceLock, SupervisorError> {
-    let lock = WorkspaceFenceLock::load(fence_path)?;
+    let raw = read_capped_utf8_strict(fence_path, MAX_MIGRATION_STATE_FILE_BYTES)?;
+    let lock: WorkspaceFenceLock = serde_json::from_str(&raw).map_err(MigrationStateError::Json)?;
     check_fence_allows_write(&lock, caller_owner, min_epoch)?;
     Ok(lock)
 }

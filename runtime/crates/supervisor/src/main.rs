@@ -342,9 +342,27 @@ fn run_serve(
     }
 }
 
+fn collect_cli_args(
+    raw: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<Vec<String>, String> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(idx, arg)| {
+            arg.into_string()
+                .map_err(|_| format!("CLI argument {idx} is not valid UTF-8"))
+        })
+        .collect()
+}
+
 fn main() -> ExitCode {
     let _ = harden_dll_search_path();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = match collect_cli_args(std::env::args_os().skip(1)) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::from(2);
+        }
+    };
     let mode = match parse_cli_args(&args) {
         Ok(m) => m,
         Err(err) => {
@@ -575,6 +593,20 @@ mod tests {
         );
         assert!(parse_cli_args(&s(&["--unwrap-dek-dpapi", "dek.dpapi"])).is_err());
         assert!(parse_cli_args(&s(&["--unwrap-dek-dpapi", "--in", "dek.hex"])).is_err());
+    }
+
+    #[test]
+    fn collect_cli_args_rejects_invalid_utf8_cleanly() {
+        assert_eq!(
+            collect_cli_args([std::ffi::OsString::from("--probe-json")]),
+            Ok(vec!["--probe-json".to_owned()])
+        );
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            let invalid = std::ffi::OsString::from_wide(&[0xD800]);
+            assert!(collect_cli_args([invalid]).is_err());
+        }
     }
 
     #[test]

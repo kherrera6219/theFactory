@@ -22,6 +22,12 @@ _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _OPAQUE_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$")
+_PG_LSN_RE = re.compile(r"^[0-9A-Fa-f]+/[0-9A-Fa-f]+$")
+_RFC3339_RE = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+)
+_BAD_REF_CHARS_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
 
 MigrationPhase = Literal[
     "inventoried", "exported", "verified", "restoring", "reconciling", "committed", "aborted"
@@ -107,6 +113,8 @@ def is_reparse_or_symlink(path: Path) -> bool:
     """Return True if path is a symlink or Windows NTFS reparse point."""
     try:
         st = os.lstat(path)
+    except PermissionError:
+        raise
     except OSError:
         return False
     if stat.S_ISLNK(st.st_mode):
@@ -117,7 +125,7 @@ def is_reparse_or_symlink(path: Path) -> bool:
 
 def _reject_symlink_chain(path: Path) -> None:
     """Raise MigrationPolicyError if path or any existing ancestor is a symlink/reparse point."""
-    candidate = path.expanduser()
+    candidate = Path(os.path.abspath(os.fspath(path.expanduser())))
     for part in (candidate, *candidate.parents):
         if is_reparse_or_symlink(part):
             raise MigrationPolicyError(f"refusing symlink or reparse point: {part}")
@@ -141,8 +149,7 @@ def write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     raw = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    flags |= getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(tmp_path, flags, 0o600)
         with os.fdopen(fd, "wb") as handle:
@@ -161,16 +168,32 @@ def write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
 def read_json_safe(path: Path, *, max_bytes: int = MAX_STATE_FILE_BYTES) -> dict[str, Any]:
     """Read a regular non-symlink JSON file capped at ``max_bytes``."""
     _reject_symlink_chain(path)
-    st = os.lstat(path)
-    if not stat.S_ISREG(st.st_mode):
-        raise MigrationPolicyError(f"expected regular file: {path}")
-    if st.st_size > max_bytes:
-        raise MigrationPolicyError(f"file exceeds size cap ({st.st_size} > {max_bytes}): {path}")
-    raw = path.read_bytes()
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise MigrationPolicyError(f"expected regular file: {path}")
+        if st.st_size > max_bytes:
+            raise MigrationPolicyError(f"file exceeds size cap ({st.st_size} > {max_bytes}): {path}")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(max_bytes + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(raw) > max_bytes:
+        raise MigrationPolicyError(f"file exceeds size cap ({len(raw)} > {max_bytes}): {path}")
     data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict):
         raise MigrationPolicyError(f"expected JSON object in {path}")
     return data
+
+
+def _require_strict_str(value: Any, *, label: str) -> str:
+    if not isinstance(value, str):
+        raise MigrationPolicyError(f"{label} must be a string")
+    return value
 
 
 def _check_non_negative_int(value: Any, *, label: str) -> int:
@@ -180,8 +203,16 @@ def _check_non_negative_int(value: Any, *, label: str) -> int:
 
 
 def _validate_iso_timestamp(value: str, *, label: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise MigrationPolicyError(f"{label} must be a non-empty ISO-8601 timestamp")
+    if not isinstance(value, str) or not (20 <= len(value) <= 64) or not _RFC3339_RE.fullmatch(value):
+        raise MigrationPolicyError(f"{label} must be a valid RFC 3339 timestamp")
+    year = int(value[:4])
+    second = int(value[17:19])
+    if year < 1 or second == 60:
+        raise MigrationPolicyError(f"invalid {label}: {value!r}")
+    if value[-1] != "Z":
+        off_h, off_m = int(value[-5:-3]), int(value[-2:])
+        if off_h > 23 or off_m > 59:
+            raise MigrationPolicyError(f"invalid {label} timezone offset: {value!r}")
     try:
         datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
@@ -269,6 +300,12 @@ def _is_git_pointer_file(path: Path) -> bool:
     return head.lower().startswith("gitdir:")
 
 
+def _is_git_objects_parent(current: Path) -> bool:
+    return current.name.lower() == ".git" or (
+        (current / "HEAD").is_file() and (current / "refs").is_dir()
+    )
+
+
 def detect_worktree_git_pointers(root: Path) -> list[Path]:
     """Detect raw ``git worktree`` `.git` pointer files without following symlinks."""
     if not root.exists() or is_reparse_or_symlink(root):
@@ -276,13 +313,18 @@ def detect_worktree_git_pointers(root: Path) -> list[Path]:
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current = Path(dirpath)
+        skip_objects = _is_git_objects_parent(current)
         dirnames[:] = sorted(
-            d for d in dirnames if not is_reparse_or_symlink(current / d) and d != "objects"
+            d for d in dirnames
+            if not is_reparse_or_symlink(current / d)
+            and d.lower() != ".git"
+            and not (skip_objects and d.lower() == "objects")
         )
-        if ".git" in filenames:
-            candidate = current / ".git"
-            if _is_git_pointer_file(candidate):
-                found.append(candidate)
+        for name in filenames:
+            if name.lower() == ".git":
+                candidate = current / name
+                if _is_git_pointer_file(candidate):
+                    found.append(candidate)
     return sorted(found)
 
 
@@ -318,18 +360,33 @@ def verify_bare_repo_fsck(
     }
 
 
+def _validate_git_branch_name(branch: str) -> str:
+    """Validate a branch name against core ``git check-ref-format`` rules."""
+    if (
+        not isinstance(branch, str) or not branch
+        or branch.startswith(("-", "/", ".")) or branch.endswith(("/", ".", ".lock"))
+        or ".." in branch or "@{" in branch or "//" in branch or "/." in branch
+        or _BAD_REF_CHARS_RE.search(branch)
+        or any(part.endswith(".lock") for part in branch.split("/"))
+    ):
+        raise MigrationPolicyError(f"invalid branch name: {branch!r}")
+    return branch
+
+
 def rematerialize_worktree_plan(
     bare_repo: Path, worktree_dest: Path, *, branch: str = "main"
 ) -> dict[str, Any]:
     """Return a safe worktree re-materialization plan avoiding raw `.git` pointer copies."""
-    if not branch or branch.startswith("-") or ".." in branch:
-        raise MigrationPolicyError(f"invalid branch name: {branch!r}")
+    _validate_git_branch_name(branch)
+    dest_str = str(worktree_dest)
+    if not dest_str or "\x00" in dest_str or "\x00" in str(bare_repo):
+        raise MigrationPolicyError("invalid worktree path or bare repository path")
     return {
         "bare_repo": str(bare_repo),
-        "worktree_dest": str(worktree_dest),
+        "worktree_dest": dest_str,
         "branch": branch,
         "strategy": "rematerialize_from_bare_hub",
-        "command": ["git", "-C", str(bare_repo), "worktree", "add", str(worktree_dest), branch],
+        "command": ["git", "-C", str(bare_repo), "worktree", "add", "--", dest_str, branch],
     }
 
 
@@ -350,6 +407,8 @@ def _scan_git_stores(sandbox_root: Path | None) -> GitStoreInventory:
 
 
 def _scan_host_state_artifacts(appdata_dir: Path | None) -> tuple[HostStateArtifact, ...]:
+    if appdata_dir is not None:
+        _reject_symlink_chain(appdata_dir)
     artifacts: list[HostStateArtifact] = []
     for rel in APPDATA_HOST_FILES:
         dpapi_only = rel in _DPAPI_ONLY_FILES
@@ -358,11 +417,7 @@ def _scan_host_state_artifacts(appdata_dir: Path | None) -> tuple[HostStateArtif
             artifacts.append(HostStateArtifact(rel, False, 0, None, dpapi_only, note))
             continue
         target = appdata_dir / Path(rel)
-        if is_reparse_or_symlink(target):
-            artifacts.append(
-                HostStateArtifact(rel, False, 0, None, dpapi_only, "skipped_symlink_or_reparse")
-            )
-            continue
+        _reject_symlink_chain(target)
         size, digest = _sha256_file_if_regular(target)
         artifacts.append(
             HostStateArtifact(rel, target.is_file(), size, digest, dpapi_only, note)
@@ -381,7 +436,10 @@ def _detect_undeclared_stores(
         candidate = explicit_map.get(key)
         if candidate is None and data_root is not None:
             fallback = data_root / key
+            _reject_symlink_chain(fallback)
             candidate = fallback if fallback.exists() else None
+        elif candidate is not None:
+            _reject_symlink_chain(candidate)
         result[key] = str(candidate) if (candidate is not None and candidate.exists()) else None
     return result
 
@@ -401,6 +459,8 @@ def collect_installation_inventory(
 ) -> InstallationInventory:
     """Build a complete Phase 05.1 installation inventory."""
     validate_opaque_id(installation_id, label="installation_id")
+    if isinstance(schema_version, bool) or not isinstance(schema_version, int) or not (1 <= schema_version <= CURRENT_MAX_SCHEMA_VERSION):
+        raise MigrationPolicyError(f"schema_version must be an integer in 1..{CURRENT_MAX_SCHEMA_VERSION}")
     if consistency not in VALID_CONSISTENCY_LEVELS:
         raise MigrationPolicyError(f"invalid consistency level: {consistency!r}")
     if neo4j_strategy not in ("dump", "rebuild_from_git"):
@@ -448,6 +508,22 @@ class QuiesceReport:
         return {**asdict(self), "blockers": list(self.blockers)}
 
 
+def _validate_pg_lsn(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise MigrationPolicyError("pg_lsn must be a string")
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if not _PG_LSN_RE.fullmatch(stripped):
+        raise MigrationPolicyError(f"invalid pg_lsn format: {value!r}")
+    hi, lo = stripped.split("/", 1)
+    if int(hi, 16) == 0 and int(lo, 16) == 0:
+        raise MigrationPolicyError("pg_lsn must be non-zero")
+    return stripped
+
+
 def evaluate_quiesce_barrier(
     *,
     nightshift_paused: bool,
@@ -459,18 +535,26 @@ def evaluate_quiesce_barrier(
     require_quiesced: bool = True,
 ) -> QuiesceReport:
     """Enforce AUD-21 quiesce barrier preconditions before export or live cutover."""
+    if not isinstance(nightshift_paused, bool):
+        raise MigrationPolicyError("nightshift_paused must be a boolean")
+    if not isinstance(workers_drained, bool):
+        raise MigrationPolicyError("workers_drained must be a boolean")
+    ambiguous = _check_non_negative_int(ambiguous_spend_reservations, label="ambiguous_spend_reservations")
+    in_flight = _check_non_negative_int(in_flight_missions, label="in_flight_missions")
+    epoch = None if snapshot_epoch is None else _check_non_negative_int(snapshot_epoch, label="snapshot_epoch")
+    checked_lsn = _validate_pg_lsn(pg_lsn)
     blockers: list[str] = []
     if not nightshift_paused:
         blockers.append("nightshift_not_paused")
     if not workers_drained:
         blockers.append("workers_not_drained")
-    if ambiguous_spend_reservations > 0:
-        blockers.append(f"ambiguous_spend_reservations:{ambiguous_spend_reservations}")
-    if in_flight_missions > 0:
-        blockers.append(f"in_flight_missions:{in_flight_missions}")
-    if snapshot_epoch is None or snapshot_epoch < 0:
+    if ambiguous > 0:
+        blockers.append(f"ambiguous_spend_reservations:{ambiguous}")
+    if in_flight > 0:
+        blockers.append(f"in_flight_missions:{in_flight}")
+    if epoch is None:
         blockers.append("missing_snapshot_epoch")
-    if not pg_lsn or not pg_lsn.strip():
+    if checked_lsn is None:
         blockers.append("missing_pg_lsn")
     quiesced = len(blockers) == 0
     consistency: ConsistencyLevel = "application_consistent" if quiesced else "crash_consistent"
@@ -479,10 +563,10 @@ def evaluate_quiesce_barrier(
         consistency=consistency,
         nightshift_paused=nightshift_paused,
         workers_drained=workers_drained,
-        ambiguous_spend_reservations=max(0, int(ambiguous_spend_reservations)),
-        in_flight_missions=max(0, int(in_flight_missions)),
-        snapshot_epoch=snapshot_epoch,
-        pg_lsn=pg_lsn.strip() if pg_lsn else None,
+        ambiguous_spend_reservations=ambiguous,
+        in_flight_missions=in_flight,
+        snapshot_epoch=epoch,
+        pg_lsn=checked_lsn,
         blockers=tuple(blockers),
         checked_at=utc_now_iso(),
     )
@@ -494,49 +578,33 @@ def evaluate_quiesce_barrier(
 
 
 def _table_exists(cur: Any, table_name: str) -> bool:
-    cur.execute("SELECT to_regclass(%s)", (f"public.{table_name}",))
-    row = cur.fetchone()
-    return bool(row is not None and row[0] is not None)
+    from .state_migration_pg import _table_exists as _impl
+
+    return _impl(cur, table_name)
 
 
 def query_live_quiesce_state(conn: Any) -> dict[str, Any]:
     """Query live PostgreSQL tables for AUD-21 quiesce readiness and current WAL LSN."""
-    with conn.cursor() as cur:
-        active_nightshift = 0
-        if _table_exists(cur, "nightshift_runs"):
-            cur.execute("SELECT COUNT(*) FROM public.nightshift_runs WHERE status = 'running'")
-            active_nightshift = int(cur.fetchone()[0])
-        active_workers = 0
-        if _table_exists(cur, "agent_runtime_heartbeats"):
-            cur.execute(
-                "SELECT COUNT(*) FROM public.agent_runtime_heartbeats "
-                "WHERE queue_depth > 0 OR jsonb_array_length(active_mission_ids_json) > 0"
-            )
-            active_workers = int(cur.fetchone()[0])
-        ambiguous_spend = 0
-        if _table_exists(cur, "llm_spend_reservations"):
-            cur.execute("SELECT COUNT(*) FROM public.llm_spend_reservations WHERE state = 'ambiguous'")
-            ambiguous_spend = int(cur.fetchone()[0])
-        in_flight_missions = 0
-        if _table_exists(cur, "missions"):
-            cur.execute("SELECT COUNT(*) FROM public.missions WHERE state <> ALL(%s)", (list(_TERMINAL_MISSION_STATES),))
-            in_flight_missions = int(cur.fetchone()[0])
-        cur.execute("SELECT pg_current_wal_lsn()::text")
-        lsn_row = cur.fetchone()
-    return {
-        "nightshift_paused": active_nightshift == 0,
-        "workers_drained": active_workers == 0,
-        "ambiguous_spend_reservations": ambiguous_spend,
-        "in_flight_missions": in_flight_missions,
-        "pg_lsn": str(lsn_row[0]) if lsn_row and lsn_row[0] else None,
-    }
+    from .state_migration_pg import query_live_quiesce_state as _impl
+
+    return _impl(conn)
+
+
+def _parse_tombstone_ts(value: str) -> datetime:
+    if not value:
+        return datetime.min.replace(tzinfo=UTC)
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
 
 
 def extract_dsar_erasure_tombstones(
     events: Iterable[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """Extract deduplicated ``DSAR_MISSION_ERASED`` tombstones keyed by ``mission_id``."""
-    latest: dict[str, dict[str, Any]] = {}
+    latest: dict[str, tuple[datetime, dict[str, Any]]] = {}
     for event in events:
         if str(event.get("event_type") or "") != "DSAR_MISSION_ERASED":
             continue
@@ -554,13 +622,11 @@ def extract_dsar_erasure_tombstones(
             "event_id": str(event.get("event_id") or ""),
             "erased_at": str(event.get("created_at") or event.get("started_at") or ""),
         }
+        parsed = _parse_tombstone_ts(entry["erased_at"])
         prev = latest.get(mission_id)
-        if prev is None or (entry["erased_at"], entry["event_id"]) >= (
-            prev["erased_at"],
-            prev["event_id"],
-        ):
-            latest[mission_id] = entry
-    return [latest[key] for key in sorted(latest)]
+        if prev is None or (parsed, entry["event_id"]) >= (prev[0], prev[1]["event_id"]):
+            latest[mission_id] = (parsed, entry)
+    return [latest[key][1] for key in sorted(latest)]
 
 
 def replay_dsar_erasure_tombstones(
@@ -596,30 +662,10 @@ def replay_dsar_erasure_tombstones(
 
 
 def replay_dsar_erasure_tombstones_pg(conn: Any, *, dry_run: bool = True) -> dict[str, Any]:
-    """Replay PostgreSQL ``DSAR_MISSION_ERASED`` tombstones against restored missions."""
-    empty = {"tombstone_count": 0, "replayed_mission_ids": [], "resurrections_prevented": 0, "dry_run": dry_run}
-    with conn.cursor() as cur:
-        if not _table_exists(cur, "agent_action_events") or not _table_exists(cur, "missions"):
-            return empty
-        cur.execute("SELECT DISTINCT mission_id FROM public.agent_action_events WHERE event_type = 'DSAR_MISSION_ERASED' ORDER BY mission_id ASC")
-        tombstone_ids = [str(row[0]) for row in (cur.fetchall() or [])]
-        if not tombstone_ids:
-            return empty
-        cur.execute("SELECT mission_id FROM public.missions WHERE mission_id = ANY(%s) AND state <> 'ERASED' ORDER BY mission_id ASC", (tombstone_ids,))
-        resurrected = [str(row[0]) for row in (cur.fetchall() or [])]
-        if not dry_run and resurrected:
-            cur.execute(
-                "UPDATE public.missions SET prompt = '[ERASED_BY_DSAR_TOMBSTONE]', "
-                "metadata_json = jsonb_build_object('dsar_erased', true), state = 'ERASED', updated_at = NOW() "
-                "WHERE mission_id = ANY(%s)",
-                (resurrected,),
-            )
-    return {
-        "tombstone_count": len(tombstone_ids),
-        "replayed_mission_ids": resurrected,
-        "resurrections_prevented": len(resurrected),
-        "dry_run": dry_run,
-    }
+    """Replay PostgreSQL ``DSAR_MISSION_ERASED`` tombstones matching live DSAR semantics."""
+    from .state_migration_pg import replay_dsar_erasure_tombstones_pg as _impl
+
+    return _impl(conn, dry_run=dry_run)
 
 
 @dataclass(frozen=True)
@@ -656,6 +702,8 @@ class MigrationStateRecord:
         if self.phase == "committed":
             if self.consistency != "application_consistent":
                 raise MigrationPolicyError("crash_consistent migration cannot be committed")
+            if self.cutover_epoch < 1:
+                raise MigrationPolicyError("committed migration requires cutover_epoch >= 1")
             if self.cutover_committed_at is None:
                 raise MigrationPolicyError("committed migration requires cutover_committed_at")
             _validate_iso_timestamp(self.cutover_committed_at, label="cutover_committed_at")
@@ -737,17 +785,22 @@ class MigrationStateRecord:
         extra = set(data.keys()) - allowed_keys
         if extra:
             raise MigrationPolicyError(f"unexpected migration state fields: {sorted(extra)}")
+        phase = _require_strict_str(data.get("phase"), label="phase")
+        if phase != "committed" and "cutover_committed_at" in data:
+            raise MigrationPolicyError(
+                f"cutover_committed_at key is forbidden before committed phase (phase={phase})"
+            )
         record = cls(
-            schema_version=str(data.get("schema_version") or ""),
-            installation_id=str(data.get("installation_id") or ""),
-            phase=data.get("phase"),  # type: ignore[arg-type]
-            consistency=data.get("consistency"),  # type: ignore[arg-type]
-            archive_manifest_sha256=str(data.get("archive_manifest_sha256") or ""),
+            schema_version=_require_strict_str(data.get("schema_version"), label="schema_version"),
+            installation_id=_require_strict_str(data.get("installation_id"), label="installation_id"),
+            phase=phase,  # type: ignore[arg-type]
+            consistency=_require_strict_str(data.get("consistency"), label="consistency"),  # type: ignore[arg-type]
+            archive_manifest_sha256=_require_strict_str(data.get("archive_manifest_sha256"), label="archive_manifest_sha256"),
             cutover_epoch=data.get("cutover_epoch"),  # type: ignore[arg-type]
             cutover_committed_at=data.get("cutover_committed_at"),
             v3_terminal_seq=data.get("v3_terminal_seq"),
             v3_terminal_hash=data.get("v3_terminal_hash"),
-            updated_at=str(data.get("updated_at") or ""),
+            updated_at=_require_strict_str(data.get("updated_at"), label="updated_at"),
         )
         record.validate()
         return record
@@ -785,12 +838,16 @@ class WorkspaceFenceLock:
     @classmethod
     def load(cls, path: Path) -> WorkspaceFenceLock:
         data = read_json_safe(path)
+        allowed = {"workspace_id", "owner", "cutover_epoch", "acquired_at", "archive_manifest_sha256"}
+        extra = set(data.keys()) - allowed
+        if extra:
+            raise MigrationFenceError(f"unexpected workspace fence lock fields: {sorted(extra)}")
         lock = cls(
-            workspace_id=str(data.get("workspace_id") or ""),
-            owner=data.get("owner"),  # type: ignore[arg-type]
+            workspace_id=_require_strict_str(data.get("workspace_id"), label="workspace_id"),
+            owner=_require_strict_str(data.get("owner"), label="owner"),  # type: ignore[arg-type]
             cutover_epoch=data.get("cutover_epoch"),  # type: ignore[arg-type]
-            acquired_at=str(data.get("acquired_at") or ""),
-            archive_manifest_sha256=str(data.get("archive_manifest_sha256") or ""),
+            acquired_at=_require_strict_str(data.get("acquired_at"), label="acquired_at"),
+            archive_manifest_sha256=_require_strict_str(data.get("archive_manifest_sha256"), label="archive_manifest_sha256"),
         )
         lock.validate()
         return lock
@@ -836,7 +893,7 @@ def _scan_read_only_artifacts(root: Path) -> list[dict[str, Any]]:
                     "rel_path": rel,
                     "size_bytes": int(st.st_size),
                     "is_vhdx": name.lower().endswith(".vhdx"),
-                    "is_wal": name.lower().endswith(".wal") or "pg_wal" in rel,
+                    "is_wal": name.lower().endswith(".wal") or "pg_wal" in rel.lower(),
                 }
             )
     return artifacts
@@ -858,6 +915,8 @@ def build_cold_recovery_inventory(
     """
     validate_opaque_id(installation_id, label="installation_id")
     _reject_symlink_chain(read_only_root)
+    if not read_only_root.exists() or not read_only_root.is_dir():
+        raise MigrationPolicyError(f"read_only_root does not exist or is not a directory: {read_only_root}")
     surviving = _scan_read_only_artifacts(read_only_root)
     ambiguous_list = sorted({str(m).strip() for m in ambiguous_spend_missions if str(m).strip()})
     in_flight_list = sorted({str(m).strip() for m in in_flight_missions if str(m).strip()})

@@ -39,6 +39,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import struct
@@ -57,19 +58,29 @@ ENVELOPE_SCHEMA_VERSION = "backup_envelope.v1"
 MIN_ARGON2_MEMORY_KIB = 65536
 MIN_ARGON2_ITERATIONS = 3
 MIN_ARGON2_LANES = 4
+MAX_ARGON2_MEMORY_KIB = 524288
+MAX_ARGON2_ITERATIONS = 16
+MAX_ARGON2_LANES = 16
 
 _MAGIC = b"TFBENV01"
 _CHUNK_SIZE = 64 * 1024
+_MAX_CHUNK_SIZE = 16 * 1024 * 1024
 _NONCE_LEN = 12
 _KEY_LEN = 32
 _SALT_LEN = 16
+_MAX_SALT_LEN = 64
 _TAG_LEN = 16
 _MAX_HEADER_LEN = 65536
+_MAX_DPAPI_OUTPUT_BYTES = 64 * 1024
+_MAX_REGISTRY_BYTES = 16 * 1024 * 1024
 _FLAG_NONE = 0x00
 _FLAG_FINAL = 0x01
 _MAX_CHUNK_INDEX = 0xFFFF_FFFF
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 _REGISTRY_SCHEMA_VERSION = "mission_dek_registry.v1"
+_KEY_ID_RE = re.compile(r"^(?:mission:)?[A-Za-z0-9._-]+$")
+_SECRET_BLOB_RE = re.compile(r"[A-Fa-f0-9]{32,}|[A-Za-z0-9+/=_-]{40,}")
+_CTRL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class BackupEnvelopeError(RuntimeError):
@@ -104,9 +115,57 @@ def _is_reparse_or_symlink(path: Path) -> bool:
     return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _reject_unsafe_path(path: Path, *, label: str) -> None:
-    if _is_reparse_or_symlink(path):
-        raise BackupEnvelopeError(f"refusing symlink or reparse point for {label}: {path}")
+def _reject_unsafe_path(path: Path, *, label: str, check_nlink: bool = False) -> None:
+    for candidate in (path, *path.parents):
+        if _is_reparse_or_symlink(candidate):
+            raise BackupEnvelopeError(f"refusing symlink or reparse point for {label}: {candidate}")
+    if check_nlink:
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return
+        if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+            raise BackupEnvelopeError(f"refusing hardlinked file for {label}: {path}")
+
+
+def _open_regular_readonly(path: Path, *, label: str) -> tuple[BinaryIO, int]:
+    _reject_unsafe_path(path, label=label, check_nlink=True)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise BackupEnvelopeError(f"failed to open {label}: {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise BackupEnvelopeError(f"{label} is not a regular file: {path}")
+        if st.st_nlink > 1:
+            raise BackupEnvelopeError(f"refusing hardlinked file for {label}: {path}")
+        return os.fdopen(fd, "rb"), st.st_size
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+class _HashingReader:
+    """Single-pass reader that hashes and counts every byte read from a file handle."""
+
+    def __init__(self, fh: BinaryIO) -> None:
+        self._fh = fh
+        self.hasher = hashlib.sha256()
+        self.total_bytes = 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._fh.read(size)
+        if data:
+            self.hasher.update(data)
+            self.total_bytes += len(data)
+        return data
+
+
+def _redact_supervisor_stderr(raw: bytes) -> str:
+    text = _CTRL_CHAR_RE.sub(" ", raw.decode("utf-8", errors="replace")).strip()
+    return _SECRET_BLOB_RE.sub("<redacted>", text)[:300]
 
 
 def _open_unique_temp(dest: Path) -> tuple[int, Path]:
@@ -140,16 +199,18 @@ def _derive_trailer_nonce(base_nonce: bytes, chunk_count: int) -> bytes:
 
 
 def _validate_argon2_params(memory_cost: int, iterations: int, lanes: int) -> None:
-    if memory_cost < MIN_ARGON2_MEMORY_KIB:
-        raise BackupEnvelopeError(
-            f"argon2id memory_cost {memory_cost} KiB below minimum {MIN_ARGON2_MEMORY_KIB}"
-        )
-    if iterations < MIN_ARGON2_ITERATIONS:
-        raise BackupEnvelopeError(
-            f"argon2id iterations {iterations} below minimum {MIN_ARGON2_ITERATIONS}"
-        )
-    if lanes < MIN_ARGON2_LANES:
-        raise BackupEnvelopeError(f"argon2id lanes {lanes} below minimum {MIN_ARGON2_LANES}")
+    bounds = (
+        ("memory_cost", memory_cost, MIN_ARGON2_MEMORY_KIB, MAX_ARGON2_MEMORY_KIB, " KiB"),
+        ("iterations", iterations, MIN_ARGON2_ITERATIONS, MAX_ARGON2_ITERATIONS, ""),
+        ("lanes", lanes, MIN_ARGON2_LANES, MAX_ARGON2_LANES, ""),
+    )
+    for name, val, lo, hi, unit in bounds:
+        if val < lo:
+            raise BackupEnvelopeError(f"argon2id {name} {val}{unit} below minimum {lo}")
+        if val > hi:
+            raise BackupEnvelopeError(f"argon2id {name} {val}{unit} exceeds maximum {hi}")
+    if memory_cost < 8 * lanes:
+        raise BackupEnvelopeError(f"argon2id memory_cost {memory_cost} KiB must be at least 8 * lanes ({8 * lanes})")
 
 
 def _derive_argon2_kek(
@@ -160,19 +221,17 @@ def _derive_argon2_kek(
     iterations: int,
     lanes: int,
 ) -> bytes:
-    if not passphrase:
-        raise BackupEnvelopeError("passphrase must not be empty")
+    if not passphrase or not passphrase.strip():
+        raise BackupEnvelopeError("passphrase must not be empty or whitespace-only")
     _validate_argon2_params(memory_cost, iterations, lanes)
-    if len(salt) < _SALT_LEN:
-        raise BackupEnvelopeError(f"argon2id salt must be at least {_SALT_LEN} bytes")
-    kdf = Argon2id(
-        salt=salt,
-        length=_KEY_LEN,
-        iterations=iterations,
-        lanes=lanes,
-        memory_cost=memory_cost,
-    )
-    return kdf.derive(passphrase.encode("utf-8"))
+    if len(salt) < _SALT_LEN or len(salt) > _MAX_SALT_LEN:
+        raise BackupEnvelopeError(
+            f"argon2id salt must be between {_SALT_LEN} and {_MAX_SALT_LEN} bytes"
+        )
+    try:
+        return Argon2id(salt=salt, length=_KEY_LEN, iterations=iterations, lanes=lanes, memory_cost=memory_cost).derive(passphrase.encode("utf-8"))
+    except (ValueError, OverflowError, MemoryError) as exc:
+        raise BackupEnvelopeError(f"argon2id key derivation failed: {exc}") from exc
 
 
 def _resolve_encrypt_kek(
@@ -247,48 +306,15 @@ def _wrap_aad(
     backup_ts: str,
     artifact_name: str,
 ) -> bytes:
-    return _canonical_json(
-        {
-            "artifact_name": artifact_name,
-            "backup_ts": backup_ts,
-            "installation_id": installation_id,
-            "key_id": key_id,
-            "kind": "dek_wrap",
-            "schema_version": schema_version,
-        }
-    )
+    return _canonical_json({"artifact_name": artifact_name, "backup_ts": backup_ts, "installation_id": installation_id, "key_id": key_id, "kind": "dek_wrap", "schema_version": schema_version})
 
 
-def _chunk_aad(
-    header: dict[str, Any], header_sha256: str, chunk_index: int, is_final: bool
-) -> bytes:
-    return _canonical_json(
-        {
-            "artifact_name": header["artifact_name"],
-            "backup_ts": header["backup_ts"],
-            "chunk_index": chunk_index,
-            "header_sha256": header_sha256,
-            "installation_id": header["installation_id"],
-            "is_final": is_final,
-            "kind": "chunk",
-            "schema_version": header["schema_version"],
-        }
-    )
+def _chunk_aad(header: dict[str, Any], header_sha256: str, chunk_index: int, is_final: bool) -> bytes:
+    return _canonical_json({"artifact_name": header["artifact_name"], "backup_ts": header["backup_ts"], "chunk_index": chunk_index, "header_sha256": header_sha256, "installation_id": header["installation_id"], "is_final": is_final, "kind": "chunk", "schema_version": header["schema_version"]})
 
 
 def _trailer_aad(header: dict[str, Any], header_sha256: str, chunk_count: int) -> bytes:
-    return _canonical_json(
-        {
-            "artifact_name": header["artifact_name"],
-            "backup_ts": header["backup_ts"],
-            "chunk_count": chunk_count,
-            "header_sha256": header_sha256,
-            "installation_id": header["installation_id"],
-            "is_final": True,
-            "kind": "trailer",
-            "schema_version": header["schema_version"],
-        }
-    )
+    return _canonical_json({"artifact_name": header["artifact_name"], "backup_ts": header["backup_ts"], "chunk_count": chunk_count, "header_sha256": header_sha256, "installation_id": header["installation_id"], "is_final": True, "kind": "trailer", "schema_version": header["schema_version"]})
 
 
 def _public_kdf_summary(kdf_meta: dict[str, Any]) -> dict[str, Any]:
@@ -302,14 +328,14 @@ def _public_kdf_summary(kdf_meta: dict[str, Any]) -> dict[str, Any]:
     return {"algorithm": str(kdf_meta.get("algorithm", ""))}
 
 
-def _read_exact(fh: BinaryIO, length: int, *, label: str) -> bytes:
+def _read_exact(fh: _HashingReader, length: int, *, label: str) -> bytes:
     data = fh.read(length)
     if len(data) != length:
         raise BackupEnvelopeError(f"truncated envelope while reading {label}")
     return data
 
 
-def _read_and_validate_header(fh: BinaryIO) -> tuple[dict[str, Any], str]:
+def _read_and_validate_header(fh: _HashingReader) -> tuple[dict[str, Any], str]:
     magic = _read_exact(fh, len(_MAGIC), label="magic")
     if magic != _MAGIC:
         raise BackupEnvelopeError("invalid envelope magic")
@@ -329,7 +355,7 @@ def _read_and_validate_header(fh: BinaryIO) -> tuple[dict[str, Any], str]:
         if not isinstance(header.get(field), str) or not header[field]:
             raise BackupEnvelopeError(f"missing or invalid header field: {field}")
     chunk_size = header.get("chunk_size")
-    if not isinstance(chunk_size, int) or isinstance(chunk_size, bool) or chunk_size <= 0:
+    if not isinstance(chunk_size, int) or isinstance(chunk_size, bool) or not (1 <= chunk_size <= _MAX_CHUNK_SIZE):
         raise BackupEnvelopeError("invalid chunk_size in envelope header")
     return header, hashlib.sha256(header_bytes).hexdigest()
 
@@ -379,10 +405,7 @@ def encrypt_file_envelope(
 ) -> dict[str, Any]:
     """Encrypt ``src`` into an authenticated streaming envelope at ``dest``."""
     src_path, dest_path = Path(src), Path(dest)
-    _reject_unsafe_path(src_path, label="src")
-    _reject_unsafe_path(dest_path, label="dest")
-    if not src_path.is_file():
-        raise BackupEnvelopeError(f"source file not found: {src_path}")
+    _reject_unsafe_path(dest_path, label="dest", check_nlink=True)
     for val, name in (
         (installation_id, "installation_id"),
         (backup_ts, "backup_ts"),
@@ -391,8 +414,14 @@ def encrypt_file_envelope(
     ):
         if not val:
             raise BackupEnvelopeError(f"{name} must not be empty")
-
-    wrap_kek, kdf_meta = _resolve_encrypt_kek(passphrase=passphrase, kek=kek)
+    if len(key_id) > 64 or not _KEY_ID_RE.fullmatch(key_id):
+        raise BackupEnvelopeError(f"invalid key_id format: {key_id!r}")
+    src_fh, _ = _open_regular_readonly(src_path, label="src")
+    try:
+        wrap_kek, kdf_meta = _resolve_encrypt_kek(passphrase=passphrase, kek=kek)
+    except BaseException:
+        src_fh.close()
+        raise
     active_dek = AESGCM.generate_key(bit_length=256) if dek is None else dek
     if len(active_dek) != _KEY_LEN:
         raise BackupEnvelopeError(f"dek must be exactly {_KEY_LEN} bytes")
@@ -430,7 +459,7 @@ def encrypt_file_envelope(
     fd, tmp_path = _open_unique_temp(dest_path)
     ct_hasher = hashlib.sha256()
     try:
-        with os.fdopen(fd, "wb") as out_fh, src_path.open("rb") as src_fh:
+        with src_fh, os.fdopen(fd, "wb") as out_fh:
             prefix = _MAGIC + struct.pack(">I", len(header_bytes)) + header_bytes
             out_fh.write(prefix)
             ct_hasher.update(prefix)
@@ -457,7 +486,8 @@ def encrypt_file_envelope(
             os.fsync(out_fh.fileno())
         ciphertext_bytes = tmp_path.stat().st_size
         os.replace(tmp_path, dest_path)
-    except Exception:
+    except BaseException:
+        src_fh.close()
         tmp_path.unlink(missing_ok=True)
         raise
 
@@ -479,7 +509,7 @@ def encrypt_file_envelope(
 
 
 def _decrypt_and_verify_stream(
-    in_fh: BinaryIO,
+    in_fh: _HashingReader,
     out_fh: BinaryIO,
     cipher: AESGCM,
     header: dict[str, Any],
@@ -552,12 +582,11 @@ def decrypt_file_envelope(
 ) -> dict[str, Any]:
     """Decrypt and fully authenticate an envelope at ``src``, writing atomically to ``dest``."""
     src_path, dest_path = Path(src), Path(dest)
-    _reject_unsafe_path(src_path, label="src")
-    _reject_unsafe_path(dest_path, label="dest")
-    if not src_path.is_file():
-        raise BackupEnvelopeError(f"envelope file not found: {src_path}")
+    _reject_unsafe_path(dest_path, label="dest", check_nlink=True)
+    raw_fh, _ = _open_regular_readonly(src_path, label="src")
 
-    with src_path.open("rb") as in_fh:
+    with raw_fh:
+        in_fh = _HashingReader(raw_fh)
         header, header_sha256 = _read_and_validate_header(in_fh)
         base_nonce = _b64d(header.get("base_nonce"), label="base_nonce")
         wrap_nonce = _b64d(header.get("wrap_nonce"), label="wrap_nonce")
@@ -592,23 +621,19 @@ def decrypt_file_envelope(
                 out_fh.flush()
                 os.fsync(out_fh.fileno())
             os.replace(tmp_path, dest_path)
-        except Exception:
+        except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
 
-    ciphertext_hash = hashlib.sha256()
-    with src_path.open("rb") as ct_fh:
-        for block in iter(lambda: ct_fh.read(1024 * 1024), b""):
-            ciphertext_hash.update(block)
     return {
         "schema_version": header["schema_version"],
         "installation_id": header["installation_id"],
         "backup_ts": header["backup_ts"],
         "artifact_name": header["artifact_name"],
         "artifact_sha256": artifact_sha256,
-        "ciphertext_sha256": ciphertext_hash.hexdigest(),
+        "ciphertext_sha256": in_fh.hasher.hexdigest(),
         "plaintext_bytes": plaintext_bytes,
-        "ciphertext_bytes": src_path.stat().st_size,
+        "ciphertext_bytes": in_fh.total_bytes,
         "kdf": _public_kdf_summary(header["kdf"]),
         "key_id": header["key_id"],
         "chunk_count": chunk_count,
@@ -621,6 +646,7 @@ def _run_supervisor_dpapi(
     supervisor_path: Path, flag: str, payload: bytes, *, timeout: float
 ) -> bytes:
     exe = Path(supervisor_path)
+    _reject_unsafe_path(exe, label="supervisor_path")
     if not exe.is_file():
         raise BackupEnvelopeError(f"supervisor executable not found: {exe}")
     in_name, out_name = (
@@ -629,10 +655,15 @@ def _run_supervisor_dpapi(
     with tempfile.TemporaryDirectory(prefix="tf_dpapi_") as tmp_dir:
         in_file = Path(tmp_dir) / in_name
         out_file = Path(tmp_dir) / out_name
+        _reject_unsafe_path(in_file, label="dpapi_in_file")
+        _reject_unsafe_path(out_file, label="dpapi_out_file")
         try:
-            in_file.write_bytes(payload)
-            if hasattr(os, "chmod"):
-                os.chmod(in_file, 0o600)
+            in_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            in_fd = os.open(in_file, in_flags, 0o600)
+            if hasattr(os, "fchmod"):
+                os.fchmod(in_fd, 0o600)
+            with os.fdopen(in_fd, "wb") as in_fh:
+                in_fh.write(payload)
             cmd = [str(exe), flag, str(in_file), str(out_file)]
             try:
                 proc = subprocess.run(  # noqa: S603  # nosec B603
@@ -641,11 +672,18 @@ def _run_supervisor_dpapi(
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise BackupEnvelopeError(f"supervisor {flag} invocation failed: {exc}") from exc
             if proc.returncode != 0 or not out_file.is_file():
-                stderr = proc.stderr.decode("utf-8", errors="replace").strip()[:300]
+                stderr = _redact_supervisor_stderr(proc.stderr)
                 raise BackupEnvelopeError(
                     f"supervisor {flag} failed (rc={proc.returncode}): {stderr}"
                 )
-            return out_file.read_bytes()
+            out_fh, out_size = _open_regular_readonly(out_file, label="dpapi_out_file")
+            with out_fh:
+                if out_size > _MAX_DPAPI_OUTPUT_BYTES:
+                    raise BackupEnvelopeError(f"supervisor {flag} output exceeds maximum size")
+                data = out_fh.read(_MAX_DPAPI_OUTPUT_BYTES + 1)
+                if len(data) > _MAX_DPAPI_OUTPUT_BYTES:
+                    raise BackupEnvelopeError(f"supervisor {flag} output exceeds maximum size")
+                return data
         finally:
             in_file.unlink(missing_ok=True)
             out_file.unlink(missing_ok=True)
@@ -719,6 +757,10 @@ class MissionDekRegistry:
                 raise BackupEnvelopeError(f"mission {mission_id!r} has been crypto-shredded")
             existing = self._entries.get(mission_id)
             if existing is not None:
+                if existing.get("tenant_id") != tenant_id:
+                    raise BackupEnvelopeError(
+                        f"tenant mismatch for mission {mission_id!r}"
+                    )
                 return self._unwrap_entry(mission_id, existing)
             dek = AESGCM.generate_key(bit_length=256)
             nonce = secrets.token_bytes(_NONCE_LEN)
@@ -726,14 +768,17 @@ class MissionDekRegistry:
             wrapped = AESGCM(self._master_kek).encrypt(
                 nonce, dek, self._mission_aad(mission_id, tenant_id, key_id)
             )
-            self._entries[mission_id] = {
+            entry = {
                 "tenant_id": tenant_id,
                 "key_id": key_id,
                 "nonce": _b64e(nonce),
                 "wrapped_dek": _b64e(wrapped),
                 "created_at": datetime.now(UTC).isoformat(),
             }
-            self._persist_locked()
+            next_entries = dict(self._entries)
+            next_entries[mission_id] = entry
+            self._persist_locked(entries=next_entries, shredded=self._shredded)
+            self._entries = next_entries
             return dek
 
     def _unwrap_entry(self, mission_id: str, entry: dict[str, Any]) -> bytes:
@@ -769,23 +814,44 @@ class MissionDekRegistry:
         if not mission_id:
             raise BackupEnvelopeError("mission_id must not be empty")
         with self._lock:
-            existed = self._entries.pop(mission_id, None) is not None
-            self._shredded[mission_id] = datetime.now(UTC).isoformat()
-            self._persist_locked()
+            existed = mission_id in self._entries
+            next_entries = dict(self._entries)
+            next_entries.pop(mission_id, None)
+            next_shredded = dict(self._shredded)
+            if mission_id not in next_shredded:
+                next_shredded[mission_id] = datetime.now(UTC).isoformat()
+            self._persist_locked(entries=next_entries, shredded=next_shredded)
+            self._entries = next_entries
+            self._shredded = next_shredded
             return existed
 
-    def _persist_locked(self) -> None:
+    def _persist_locked(
+        self,
+        *,
+        entries: dict[str, dict[str, Any]] | None = None,
+        shredded: dict[str, str] | None = None,
+    ) -> None:
         if self._store_path is None:
             return
-        self._write_to(self._store_path)
+        self._write_to(
+            self._store_path,
+            entries=self._entries if entries is None else entries,
+            shredded=self._shredded if shredded is None else shredded,
+        )
 
-    def _write_to(self, path: Path) -> None:
-        _reject_unsafe_path(path, label="registry_path")
+    def _write_to(
+        self,
+        path: Path,
+        *,
+        entries: dict[str, dict[str, Any]] | None = None,
+        shredded: dict[str, str] | None = None,
+    ) -> None:
+        _reject_unsafe_path(path, label="registry_path", check_nlink=True)
         payload = json.dumps(
             {
                 "schema_version": _REGISTRY_SCHEMA_VERSION,
-                "entries": self._entries,
-                "shredded": self._shredded,
+                "entries": self._entries if entries is None else entries,
+                "shredded": self._shredded if shredded is None else shredded,
             },
             indent=2,
             sort_keys=True,
@@ -797,7 +863,7 @@ class MissionDekRegistry:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, path)
-        except Exception:
+        except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
 
@@ -809,22 +875,51 @@ class MissionDekRegistry:
         with self._lock:
             self._write_to(target)
 
+    @staticmethod
+    def _validate_entry(mid: Any, entry: Any) -> tuple[str, dict[str, Any]]:
+        if not isinstance(mid, str) or not mid or not isinstance(entry, dict):
+            raise BackupEnvelopeError("invalid entry in mission DEK registry")
+        for req in ("tenant_id", "key_id", "nonce", "wrapped_dek"):
+            if not isinstance(entry.get(req), str) or not entry[req]:
+                raise BackupEnvelopeError(f"invalid entry field {req!r} in mission DEK registry")
+        if "created_at" in entry and not isinstance(entry["created_at"], str):
+            raise BackupEnvelopeError("invalid entry field 'created_at' in mission DEK registry")
+        return mid, dict(entry)
+
+    @classmethod
+    def _validate_loaded_payload(cls, data: Any) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+        if not isinstance(data, dict) or data.get("schema_version") != _REGISTRY_SCHEMA_VERSION:
+            raise BackupEnvelopeError("invalid mission DEK registry schema")
+        entries, shredded = data.get("entries"), data.get("shredded")
+        if not isinstance(entries, dict) or not isinstance(shredded, dict):
+            raise BackupEnvelopeError("invalid mission DEK registry contents")
+        if set(entries) & set(shredded):
+            raise BackupEnvelopeError("mission DEK registry has overlap between entries and shredded")
+        validated_entries = dict(cls._validate_entry(mid, entry) for mid, entry in entries.items())
+        validated_shredded: dict[str, str] = {}
+        for mid, ts in shredded.items():
+            if not isinstance(mid, str) or not mid or not isinstance(ts, str) or not ts:
+                raise BackupEnvelopeError("invalid shredded entry in mission DEK registry")
+            validated_shredded[mid] = ts
+        return validated_entries, validated_shredded
+
     @classmethod
     def load(cls, path: Path, master_kek: bytes) -> MissionDekRegistry:
         """Load a persisted mission DEK registry from ``path`` using ``master_kek``."""
         registry_path = Path(path)
-        _reject_unsafe_path(registry_path, label="registry_path")
+        fh, size = _open_regular_readonly(registry_path, label="registry_path")
+        with fh:
+            if size > _MAX_REGISTRY_BYTES:
+                raise BackupEnvelopeError("mission DEK registry exceeds maximum allowed size")
+            raw = fh.read(_MAX_REGISTRY_BYTES + 1)
+        if len(raw) > _MAX_REGISTRY_BYTES:
+            raise BackupEnvelopeError("mission DEK registry exceeds maximum allowed size")
         try:
-            data = json.loads(registry_path.read_text(encoding="utf-8"))
+            data = json.loads(raw.decode("utf-8"))
         except Exception as exc:
             raise BackupEnvelopeError(f"failed to load mission DEK registry: {exc}") from exc
-        if not isinstance(data, dict) or data.get("schema_version") != _REGISTRY_SCHEMA_VERSION:
-            raise BackupEnvelopeError("invalid mission DEK registry schema")
+        validated_entries, validated_shredded = cls._validate_loaded_payload(data)
         reg = cls(master_kek, store_path=registry_path)
-        entries = data.get("entries")
-        shredded = data.get("shredded")
-        if not isinstance(entries, dict) or not isinstance(shredded, dict):
-            raise BackupEnvelopeError("invalid mission DEK registry contents")
-        reg._entries = dict(entries)
-        reg._shredded = {str(k): str(v) for k, v in shredded.items()}
+        reg._entries = validated_entries
+        reg._shredded = validated_shredded
         return reg

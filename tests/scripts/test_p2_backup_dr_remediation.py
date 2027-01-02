@@ -412,11 +412,13 @@ def test_backup_execute_manifest_and_edge_branches(
         backup_full_stack.BackupStep(name="x", kind="command", artifact_name="x.bin", command=["x"]),
         tmp_path / "x.bin",
     )["status"] == "error"
-    monkeypatch.setattr(
-        backup_full_stack.subprocess,
-        "run",
-        lambda *a, **kw: MagicMock(returncode=0, stdout=b"ok-bytes", stderr=b""),
-    )
+
+    def _fake_ok_stream(*a: object, **kw: object) -> MagicMock:
+        assert "capture_output" not in kw
+        kw["stdout"].write(b"ok-bytes")  # type: ignore[union-attr]
+        return MagicMock(returncode=0, stderr=b"")
+
+    monkeypatch.setattr(backup_full_stack.subprocess, "run", _fake_ok_stream)
     ok_res = backup_full_stack._execute_command_step(
         backup_full_stack.BackupStep(name="x", kind="command", artifact_name="x.bin", command=["x"]),
         tmp_path / "x.bin",
@@ -772,11 +774,11 @@ def test_backup_consistency_wal_and_encrypt_end_to_end(
 
     kek = os.urandom(32)
     monkeypatch.setenv("BACKUP_ENCRYPTION_KEK_HEX", kek.hex())
-    monkeypatch.setattr(
-        backup_full_stack.subprocess,
-        "run",
-        lambda *a, **kw: MagicMock(returncode=0, stdout=b"dump-bytes", stderr=b""),
-    )
+    def _fake_dump_stream(*a: object, **kw: object) -> MagicMock:
+        kw["stdout"].write(b"dump-bytes")  # type: ignore[union-attr]
+        return MagicMock(returncode=0, stderr=b"")
+
+    monkeypatch.setattr(backup_full_stack.subprocess, "run", _fake_dump_stream)
     monkeypatch.setattr(backup_full_stack, "_backup_qdrant_snapshot", lambda s, d: {"status": "skipped"})
     monkeypatch.setattr(backup_full_stack, "_backup_neo4j_cypher_json", lambda s, d: {"status": "skipped"})
     monkeypatch.setattr(backup_full_stack, "_backup_milvus_export", lambda s, d: {"status": "skipped"})
@@ -815,3 +817,193 @@ def test_backup_consistency_wal_and_encrypt_end_to_end(
     parsed = json.loads(dec_manifest.read_text(encoding="utf-8"))
     assert parsed["snapshot_epoch"] == "epoch-99"
     assert any(s["name"] == "wal_archive" and s.get("encrypted") is True for s in parsed["steps"])
+
+
+def test_backup_subprocess_env_allowlist_strips_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BACKUP_ENCRYPTION_PASSPHRASE", "super-secret-pw")
+    monkeypatch.setenv("BACKUP_ENCRYPTION_KEK_HEX", "ab" * 32)
+    monkeypatch.setenv("QDRANT_API_KEY", "q-secret")
+    monkeypatch.setenv("MILVUS_TOKEN", "m-secret")
+    monkeypatch.setenv("NEO4J_PASSWORD", "n-secret")
+    monkeypatch.setenv("REDIS_PASSWORD", "r-secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "o-secret")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a-secret")
+    monkeypatch.setenv("PGCONNECT_TIMEOUT", "10")
+
+    pg_step = backup_full_stack.BackupStep(name="postgres", kind="command", artifact_name="pg.sql", command=["pg_dump"])
+    pg_env = backup_full_stack._build_subprocess_env(pg_step)
+    assert pg_env["PGCONNECT_TIMEOUT"] == "10"
+    for blocked in (
+        "BACKUP_ENCRYPTION_PASSPHRASE",
+        "BACKUP_ENCRYPTION_KEK_HEX",
+        "QDRANT_API_KEY",
+        "MILVUS_TOKEN",
+        "NEO4J_PASSWORD",
+        "REDIS_PASSWORD",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+    ):
+        assert blocked not in pg_env
+
+    # Neo4j APOC step explicitly forwards NEO4J_PASSWORD only
+    neo_step = backup_full_stack.BackupStep(
+        name="neo4j_export", kind="command", artifact_name="n.json",
+        command=["cypher-shell"], env_forward=("NEO4J_PASSWORD",),
+    )
+    neo_env = backup_full_stack._build_subprocess_env(neo_step)
+    assert neo_env["NEO4J_PASSWORD"] == "n-secret"
+    assert "QDRANT_API_KEY" not in neo_env
+    assert "BACKUP_ENCRYPTION_PASSPHRASE" not in neo_env
+
+
+def test_backup_midrun_encryption_failure_leaves_zero_plaintext(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import os
+
+    from shared_runtime import backup_encryption
+
+    monkeypatch.setenv("BACKUP_ENCRYPTION_KEK_HEX", os.urandom(32).hex())
+    monkeypatch.setenv("APPDATA", str(tmp_path / "no_appdata"))
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    (ws_dir / "data.txt").write_text("sensitive", encoding="utf-8")
+
+    out_dir = tmp_path / "enc_err_out"
+    monkeypatch.setattr(backup_full_stack, "_backup_qdrant_snapshot", lambda s, d: {"status": "skipped"})
+    monkeypatch.setattr(backup_full_stack, "_backup_neo4j_cypher_json", lambda s, d: {"status": "skipped"})
+    monkeypatch.setattr(backup_full_stack, "_backup_milvus_export", lambda s, d: {"status": "skipped"})
+    monkeypatch.setattr(
+        backup_full_stack.subprocess,
+        "run",
+        lambda *a, **kw: MagicMock(returncode=1, stderr=b"skip"),
+    )
+
+    def _boom_encrypt(src: Path, dest: Path, **kw: object) -> dict[str, object]:
+        dest.write_bytes(b"partial-enc")
+        raise backup_encryption.BackupEnvelopeError("simulated encrypt failure")
+
+    monkeypatch.setattr(backup_encryption, "encrypt_file_envelope", _boom_encrypt)
+    with pytest.raises(backup_encryption.BackupEnvelopeError, match="simulated encrypt failure"):
+        backup_full_stack.run_backup(
+            output_dir=out_dir,
+            compose_file=REPO_ROOT / "deploy" / "docker-compose.yaml",
+            execute=True,
+            transport="direct",
+            workspace_dir=ws_dir,
+            encrypt=True,
+            timestamp="20270102_030405",
+        )
+    assert list(out_dir.iterdir()) == []
+
+
+def test_backup_cli_arg_epoch_lsn_and_archive_validation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    compose = REPO_ROOT / "deploy" / "docker-compose.yaml"
+    for bad_user in ("-Uevil", "user\n", "../admin"):
+        with pytest.raises(ValueError, match="postgres_user"):
+            backup_full_stack.build_backup_plan(
+                output_dir=tmp_path, compose_file=compose, timestamp="ts", postgres_user=bad_user
+            )
+    with pytest.raises(ValueError, match="timestamp"):
+        backup_full_stack.build_backup_plan(
+            output_dir=tmp_path, compose_file=compose, timestamp="../escape"
+        )
+    monkeypatch.setenv("POSTGRES_PORT", "notaport")
+    with pytest.raises(ValueError, match="POSTGRES_PORT"):
+        backup_full_stack.build_backup_plan(
+            output_dir=tmp_path, compose_file=compose, timestamp="ts", transport="direct"
+        )
+    monkeypatch.delenv("POSTGRES_PORT", raising=False)
+    monkeypatch.setenv("REDIS_TLS_CACERT", "--exec")
+    with pytest.raises(ValueError, match="REDIS_TLS_CACERT"):
+        backup_full_stack.build_backup_plan(
+            output_dir=tmp_path, compose_file=compose, timestamp="ts", transport="direct"
+        )
+    monkeypatch.delenv("REDIS_TLS_CACERT", raising=False)
+
+    with pytest.raises(ValueError, match="snapshot_epoch"):
+        backup_full_stack.run_backup(
+            output_dir=tmp_path, compose_file=compose, snapshot_epoch="bad\nepoch"
+        )
+    with pytest.raises(ValueError, match="pg_lsn"):
+        backup_full_stack.run_backup(
+            output_dir=tmp_path, compose_file=compose, pg_lsn="not-an-lsn"
+        )
+
+    # Destination inside source rejected
+    src = tmp_path / "src_dir"
+    src.mkdir()
+    (src / "a.txt").write_text("ok", encoding="utf-8")
+    assert backup_full_stack._archive_directory(src, src / "inside.tar.gz")["status"] == "error"
+
+    # Symlink child rejected
+    real_check = backup_full_stack._is_reparse_or_symlink
+    monkeypatch.setattr(backup_full_stack, "_is_reparse_or_symlink", lambda p: p.name == "a.txt")
+    res_sym = backup_full_stack._archive_directory(src, tmp_path / "sym.tar.gz")
+    assert res_sym["status"] == "error" and "unsafe_symlink" in res_sym["error"]
+    assert not (tmp_path / "sym.tar.gz").exists()
+    monkeypatch.setattr(backup_full_stack, "_is_reparse_or_symlink", real_check)
+
+    # Host state size cap and missing_files reported
+    hs = tmp_path / "hs"
+    (hs / "vault").mkdir(parents=True)
+    (hs / "vault" / "vault.json").write_text("{}", encoding="utf-8")
+    hs_res = backup_full_stack._archive_host_state(hs, tmp_path / "hs.tar.gz")
+    assert hs_res["status"] == "ok"
+    assert "backend.env" in hs_res["missing_files"]
+    monkeypatch.setattr(backup_full_stack, "_MAX_HOST_STATE_BYTES", 1)
+    assert backup_full_stack._archive_host_state(hs, tmp_path / "hs2.tar.gz")["status"] == "error"
+
+
+def test_backup_timeout_http_exception_redaction_and_encrypt_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import http.client
+    import os
+    import subprocess as sp
+
+    def _timeout(*a: object, **kw: object) -> None:
+        raise sp.TimeoutExpired(cmd=["pg_dump"], timeout=600)
+
+    monkeypatch.setattr(backup_full_stack.subprocess, "run", _timeout)
+    t_res = backup_full_stack._execute_command_step(
+        backup_full_stack.BackupStep(name="pg", kind="command", artifact_name="pg.sql", command=["pg_dump"]),
+        tmp_path / "pg.sql",
+    )
+    assert t_res["status"] == "error" and "command_failed" in t_res["error"]
+
+    monkeypatch.setattr(
+        backup_full_stack.urllib.request,
+        "urlopen",
+        lambda *a, **kw: (_ for _ in ()).throw(http.client.RemoteDisconnected("closed")),
+    )
+    q_step = backup_full_stack.BackupStep(
+        name="q", kind="qdrant_snapshot", artifact_name="q.snap", metadata={"url": "http://u:p@q:6333", "collection": "c"}
+    )
+    assert backup_full_stack._backup_qdrant_snapshot(q_step, tmp_path / "q.snap")["status"] == "error"
+
+    # URL credentials redacted in stdout JSON
+    rc = backup_full_stack.main(
+        ["--output-dir", str(tmp_path / "r"), "--dry-run", "--qdrant-url", "http://admin:s3cr3t@127.0.0.1:6333"]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "s3cr3t" not in out
+    assert "http://***@127.0.0.1:6333" in out
+
+    # --encrypt prints summary only (no command/source_path/metadata dump)
+    monkeypatch.setenv("BACKUP_ENCRYPTION_KEK_HEX", os.urandom(32).hex())
+    rc_enc = backup_full_stack.main(["--output-dir", str(tmp_path / "e"), "--dry-run", "--encrypt"])
+    assert rc_enc == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["encrypted"] is True
+    assert "command" not in summary["steps"][0]
+    assert "metadata" not in summary["steps"][0]
+
+    # main() catches OSError/RuntimeError cleanly
+    monkeypatch.setattr(
+        backup_full_stack, "run_backup", lambda **kw: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    assert backup_full_stack.main(["--output-dir", str(tmp_path / "x")]) == 1

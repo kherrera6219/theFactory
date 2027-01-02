@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::protocol::{is_valid_installation_id, is_valid_sha256_hex};
+use crate::protocol::{is_valid_sha256_hex, sha256_hex};
 
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -128,6 +128,45 @@ impl FromStr for FenceOwner {
     }
 }
 
+fn deserialize_non_null_option_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_non_null_option_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    u64::deserialize(deserializer).map(Some)
+}
+
+/// Validates a strict opaque identifier matching
+/// `^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$`.
+#[must_use]
+pub fn is_valid_opaque_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let Some((&first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() {
+        return false;
+    }
+    if let Some((&last, middle)) = rest.split_last() {
+        if !last.is_ascii_alphanumeric() {
+            return false;
+        }
+        return middle
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    }
+    true
+}
+
 /// Persisted checkpoint record for a v3-to-v4 migration (`05.3`, `AUD-40`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,11 +177,23 @@ pub struct MigrationStateRecord {
     pub consistency: ConsistencyLevel,
     pub archive_manifest_sha256: String,
     pub cutover_epoch: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_option_string"
+    )]
     pub cutover_committed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_option_u64"
+    )]
     pub v3_terminal_seq: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_option_string"
+    )]
     pub v3_terminal_hash: Option<String>,
     pub updated_at: String,
 }
@@ -183,6 +234,8 @@ pub enum MigrationStateError {
     MissingCutoverTimestamp,
     #[error("cutover_committed_at is forbidden before phase is committed (AUD-40)")]
     PrematureCutoverTimestamp,
+    #[error("cutover_epoch must be >= 1 when phase is committed (AUD-35)")]
+    InvalidCommittedEpoch,
     #[error("archive_manifest_sha256 idempotency lock mismatch")]
     ManifestLockMismatch,
     #[error("cutover_epoch overflowed u64")]
@@ -200,6 +253,8 @@ pub enum MigrationStateError {
     FileTooLarge,
     #[error("symlink or reparse point rejected at `{0}`")]
     SymlinkOrReparsePoint(String),
+    #[error("hardlink rejected at `{0}` (link count > 1)")]
+    HardlinkRejected(String),
     #[error("expected regular file at `{0}`")]
     NotRegularFile(String),
     #[error("JSON serialization/deserialization failed: {0}")]
@@ -269,11 +324,11 @@ pub fn is_valid_rfc3339_timestamp(value: &str) -> bool {
     let Some(second) = b.get(17..19).and_then(parse_ascii_digits) else {
         return false;
     };
-    if !(1..=12).contains(&month) {
+    if year == 0 || !(1..=12).contains(&month) {
         return false;
     }
     let max_day = days_in_month(year, month);
-    if day < 1 || day > max_day || hour > 23 || minute > 59 || second > 60 {
+    if day < 1 || day > max_day || hour > 23 || minute > 59 || second > 59 {
         return false;
     }
 
@@ -342,45 +397,116 @@ fn reject_symlink_if_exists(path: &Path) -> Result<(), MigrationStateError> {
     }
 }
 
+fn reject_symlink_chain_if_exists(dir: &Path) -> Result<(), MigrationStateError> {
+    for ancestor in dir.ancestors() {
+        if ancestor.as_os_str().is_empty() || ancestor.parent().is_none() {
+            break;
+        }
+        reject_symlink_if_exists(ancestor)?;
+    }
+    Ok(())
+}
+
+fn open_regular_file_no_follow(path: &Path) -> Result<fs::File, MigrationStateError> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        const O_NOFOLLOW: i32 = 0o0400000;
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        const O_NOFOLLOW: i32 = 0o0100000;
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        ))]
+        const O_NOFOLLOW: i32 = 0x0100;
+        opts.custom_flags(O_NOFOLLOW);
+    }
+    Ok(opts.open(path)?)
+}
+
 fn read_capped_regular_file(path: &Path) -> Result<String, MigrationStateError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            reject_symlink_if_exists(parent)?;
+            reject_symlink_chain_if_exists(parent)?;
         }
     }
-    let meta = fs::symlink_metadata(path)?;
-    if is_reparse_point_or_symlink(&meta) {
+    let file = open_regular_file_no_follow(path)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            reject_symlink_chain_if_exists(parent)?;
+        }
+    }
+    let opened_meta = file.metadata()?;
+    if is_reparse_point_or_symlink(&opened_meta) {
         return Err(MigrationStateError::SymlinkOrReparsePoint(
             path.display().to_string(),
         ));
     }
-    if !meta.is_file() {
-        return Err(MigrationStateError::NotRegularFile(
-            path.display().to_string(),
-        ));
-    }
-    if meta.len() > MAX_MIGRATION_STATE_FILE_BYTES {
-        return Err(MigrationStateError::FileTooLarge);
-    }
-
-    let file = fs::File::open(path)?;
-    let opened_meta = file.metadata()?;
     if !opened_meta.is_file() {
         return Err(MigrationStateError::NotRegularFile(
             path.display().to_string(),
         ));
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if opened_meta.nlink() > 1 {
+            return Err(MigrationStateError::HardlinkRejected(
+                path.display().to_string(),
+            ));
+        }
+    }
     if opened_meta.len() > MAX_MIGRATION_STATE_FILE_BYTES {
         return Err(MigrationStateError::FileTooLarge);
     }
 
-    let mut raw = String::new();
+    let mut raw_bytes = Vec::new();
     let mut limited = file.take(MAX_MIGRATION_STATE_FILE_BYTES.saturating_add(1));
-    limited.read_to_string(&mut raw)?;
-    if raw.len() as u64 > MAX_MIGRATION_STATE_FILE_BYTES {
+    limited.read_to_end(&mut raw_bytes)?;
+    if raw_bytes.len() as u64 > MAX_MIGRATION_STATE_FILE_BYTES {
         return Err(MigrationStateError::FileTooLarge);
     }
-    Ok(raw)
+    String::from_utf8(raw_bytes).map_err(|err| {
+        MigrationStateError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, err))
+    })
+}
+
+fn format_random_tmp_name(file_name: &str, seq: u64) -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let mut h1 = RandomState::new().build_hasher();
+    h1.write_u64(seq);
+    let mut h2 = RandomState::new().build_hasher();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0u128, |d| d.as_nanos());
+    h2.write_u128(nanos);
+    let seed = format!(
+        "{}:{}:{}:{:016x}:{:016x}",
+        std::process::id(),
+        seq,
+        nanos,
+        h1.finish(),
+        h2.finish()
+    );
+    let digest = sha256_hex(seed.as_bytes());
+    let suffix = digest.get(..32).unwrap_or(&digest);
+    format!(".{file_name}.{suffix}.tmp")
 }
 
 fn write_json_atomic<T: Serialize>(
@@ -390,9 +516,9 @@ fn write_json_atomic<T: Serialize>(
 ) -> Result<(), MigrationStateError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     if !parent.as_os_str().is_empty() {
-        reject_symlink_if_exists(parent)?;
+        reject_symlink_chain_if_exists(parent)?;
         fs::create_dir_all(parent)?;
-        reject_symlink_if_exists(parent)?;
+        reject_symlink_chain_if_exists(parent)?;
     }
 
     match fs::symlink_metadata(path) {
@@ -418,7 +544,7 @@ fn write_json_atomic<T: Serialize>(
         .and_then(|n| n.to_str())
         .unwrap_or(default_name);
     let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    let tmp_path = parent.join(format_random_tmp_name(file_name, seq));
 
     let mut created = false;
     let write_result = (|| -> Result<(), std::io::Error> {
@@ -456,7 +582,7 @@ pub fn validate_migration_state(record: &MigrationStateRecord) -> Result<(), Mig
             record.schema_version.clone(),
         ));
     }
-    if !is_valid_installation_id(&record.installation_id) {
+    if !is_valid_opaque_id(&record.installation_id) {
         return Err(MigrationStateError::InvalidIdentifier {
             field: "installation_id",
             value: record.installation_id.clone(),
@@ -493,6 +619,9 @@ pub fn validate_migration_state(record: &MigrationStateRecord) -> Result<(), Mig
                 field: "cutover_committed_at",
                 value: committed_at.clone(),
             });
+        }
+        if record.cutover_epoch < 1 {
+            return Err(MigrationStateError::InvalidCommittedEpoch);
         }
     } else if record.cutover_committed_at.is_some() {
         return Err(MigrationStateError::PrematureCutoverTimestamp);
@@ -535,7 +664,7 @@ pub fn validate_transition(
 /// Returns [`MigrationStateError`] if `workspace_id`, `acquired_at`, or
 /// `archive_manifest_sha256` is invalid.
 pub fn validate_workspace_fence(lock: &WorkspaceFenceLock) -> Result<(), MigrationStateError> {
-    if !is_valid_installation_id(&lock.workspace_id) {
+    if !is_valid_opaque_id(&lock.workspace_id) {
         return Err(MigrationStateError::InvalidIdentifier {
             field: "workspace_id",
             value: lock.workspace_id.clone(),
@@ -926,14 +1055,135 @@ mod tests {
             })
         ));
 
-        // Invalid timestamp rejected.
+        // Invalid timestamp rejected (matches Python datetime.fromisoformat).
         assert!(!is_valid_rfc3339_timestamp("2027-02-29T00:00:00Z"));
-        assert!(is_valid_rfc3339_timestamp("2028-02-29T23:59:60Z"));
+        assert!(is_valid_rfc3339_timestamp("2028-02-29T23:59:59Z"));
+        assert!(!is_valid_rfc3339_timestamp("2028-02-29T23:59:60Z"));
+        assert!(!is_valid_rfc3339_timestamp("2027-01-02T08:00:60Z"));
+        assert!(!is_valid_rfc3339_timestamp("0000-02-29T00:00:00Z"));
+        assert!(!is_valid_rfc3339_timestamp("0000-01-01T00:00:00Z"));
+        assert!(!is_valid_rfc3339_timestamp("2027-02-30T00:00:00Z"));
+        assert!(!is_valid_rfc3339_timestamp("2027-01-02t08:00:00Z"));
+        assert!(!is_valid_rfc3339_timestamp("2027-01-02T08:00:00z"));
         assert!(!is_valid_rfc3339_timestamp("2027-01-02 08:00:00Z"));
         assert!(!is_valid_rfc3339_timestamp("2027-01-02T08:00:00+25:00"));
+        assert!(!is_valid_rfc3339_timestamp("2027-01-02T08:00:00-00:60"));
         assert!(is_valid_rfc3339_timestamp(
             "2027-01-02T08:00:00.12345-07:30"
         ));
+
+        // Committed phase with cutover_epoch == 0 rejected.
+        rec.v3_terminal_hash = None;
+        rec.cutover_epoch = 0;
+        assert!(matches!(
+            rec.validate(),
+            Err(MigrationStateError::InvalidCommittedEpoch)
+        ));
+        rec.cutover_epoch = 1;
+        rec.validate().unwrap();
+    }
+
+    #[test]
+    fn opaque_id_rejects_trailing_separators_and_accepts_valid() {
+        assert!(is_valid_opaque_id("a"));
+        assert!(is_valid_opaque_id("inst-1"));
+        assert!(is_valid_opaque_id("ws_2.prod"));
+        assert!(is_valid_opaque_id(&"x".repeat(64)));
+        assert!(!is_valid_opaque_id(""));
+        assert!(!is_valid_opaque_id(&"x".repeat(65)));
+        assert!(!is_valid_opaque_id("inst-"));
+        assert!(!is_valid_opaque_id("ws_"));
+        assert!(!is_valid_opaque_id("inst."));
+        assert!(!is_valid_opaque_id("-inst"));
+
+        let bad_rec = MigrationStateRecord::new(
+            "inst-",
+            ConsistencyLevel::ApplicationConsistent,
+            good_hash('a'),
+            TS1,
+        );
+        assert!(matches!(
+            bad_rec,
+            Err(MigrationStateError::InvalidIdentifier {
+                field: "installation_id",
+                ..
+            })
+        ));
+
+        let bad_lock = WorkspaceFenceLock {
+            workspace_id: "ws_".to_owned(),
+            owner: FenceOwner::V3,
+            cutover_epoch: 0,
+            acquired_at: TS1.to_owned(),
+            archive_manifest_sha256: good_hash('a'),
+        };
+        assert!(matches!(
+            bad_lock.validate(),
+            Err(MigrationStateError::InvalidIdentifier {
+                field: "workspace_id",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn explicit_null_rejected_for_optional_fields() {
+        let dir = fresh_dir("explicit-null");
+        for field in [
+            "cutover_committed_at",
+            "v3_terminal_seq",
+            "v3_terminal_hash",
+        ] {
+            let path = dir.join(format!("null-{field}.json"));
+            let mut obj = serde_json::json!({
+                "schema_version": "1.0.0",
+                "installation_id": "inst-null",
+                "phase": "inventoried",
+                "consistency": "application_consistent",
+                "archive_manifest_sha256": good_hash('a'),
+                "cutover_epoch": 0,
+                "updated_at": TS1
+            });
+            obj.as_object_mut()
+                .unwrap()
+                .insert(field.to_owned(), serde_json::Value::Null);
+            fs::write(&path, obj.to_string()).unwrap();
+            assert!(
+                matches!(
+                    MigrationStateRecord::load(&path),
+                    Err(MigrationStateError::Json(_))
+                ),
+                "expected explicit null on `{field}` to be rejected"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversized_partial_utf8_returns_file_too_large() {
+        let dir = fresh_dir("partial-utf8");
+        let path = dir.join("partial-utf8.json");
+        let mut bytes = vec![b' '; usize::try_from(MAX_MIGRATION_STATE_FILE_BYTES).unwrap()];
+        bytes.push(0xC3); // Lead byte of incomplete UTF-8 sequence at MAX + 1.
+        fs::write(&path, bytes).unwrap();
+        assert!(matches!(
+            MigrationStateRecord::load(&path),
+            Err(MigrationStateError::FileTooLarge)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn random_tmp_names_are_unpredictable_and_distinct() {
+        let a = format_random_tmp_name("migration-state.json", 0);
+        let b = format_random_tmp_name("migration-state.json", 1);
+        assert_ne!(a, b);
+        assert!(a.starts_with(".migration-state.json."));
+        assert!(Path::new(&a)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp")));
+        let pid_suffix = format!(".{}.0.tmp", std::process::id());
+        assert!(!a.ends_with(&pid_suffix));
     }
 
     #[test]
@@ -1080,6 +1330,47 @@ mod tests {
         ));
         assert!(matches!(
             rec.save_atomic(&link_dir.join("out.json")),
+            Err(MigrationStateError::SymlinkOrReparsePoint(_))
+        ));
+
+        // Nested junction ancestor (`link\sub\file`) must also be rejected.
+        let nested_real = real_dir.join("sub");
+        let nested_link = link_dir.join("sub");
+        fs::create_dir_all(&nested_real).unwrap();
+        rec.save_atomic(&nested_real.join(MIGRATION_STATE_FILENAME))
+            .unwrap();
+        assert!(matches!(
+            MigrationStateRecord::load(&nested_link.join(MIGRATION_STATE_FILENAME)),
+            Err(MigrationStateError::SymlinkOrReparsePoint(_))
+        ));
+        assert!(matches!(
+            rec.save_atomic(&nested_link.join("nested-out.json")),
+            Err(MigrationStateError::SymlinkOrReparsePoint(_))
+        ));
+        // Non-existent nested child under junction must be rejected before create_dir_all.
+        let uncreated_link = link_dir.join("should-not-exist");
+        assert!(matches!(
+            rec.save_atomic(&uncreated_link.join("state.json")),
+            Err(MigrationStateError::SymlinkOrReparsePoint(_))
+        ));
+        assert!(!real_dir.join("should-not-exist").exists());
+
+        let fence = WorkspaceFenceLock {
+            workspace_id: "ws-junc".to_owned(),
+            owner: FenceOwner::V4,
+            cutover_epoch: 1,
+            acquired_at: TS1.to_owned(),
+            archive_manifest_sha256: good_hash('9'),
+        };
+        fence
+            .save_atomic(&nested_real.join(WORKSPACE_FENCE_FILENAME))
+            .unwrap();
+        assert!(matches!(
+            WorkspaceFenceLock::load(&nested_link.join(WORKSPACE_FENCE_FILENAME)),
+            Err(MigrationStateError::SymlinkOrReparsePoint(_))
+        ));
+        assert!(matches!(
+            fence.save_atomic(&nested_link.join("fence-out.json")),
             Err(MigrationStateError::SymlinkOrReparsePoint(_))
         ));
 

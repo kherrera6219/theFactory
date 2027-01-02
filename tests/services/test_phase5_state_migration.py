@@ -36,6 +36,7 @@ from orchestrator.state_migration import (
     CURRENT_MAX_SCHEMA_VERSION,
     MIGRATION_STATE_SCHEMA_VERSION,
     PILLAR_V018_V022_TABLES,
+    MigrationError,
     MigrationFenceError,
     MigrationPolicyError,
     MigrationQuiesceError,
@@ -646,12 +647,36 @@ def test_live_pg16_phase5_migration_rehearsal() -> None:
                     "VALUES ('m-live-1', 'p-live', 'active mission', 'COMPLETE', NOW()), "
                     "('m-erased-1', 'p-live', 'secret prompt', 'COMPLETE', NOW())"
                 )
+                from datetime import UTC, datetime
+
+                from orchestrator import storage_agents
+                from orchestrator.models import AgentActionEventRecord
+
+                ts = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
+                rec1 = AgentActionEventRecord(
+                    event_id="ev-1", project_id="p-live", mission_id="m-live-1",
+                    agent_id="A1", service_name="orch", event_type="STEP", status="SUCCESS",
+                    started_at=ts, payload_summary={}, prev_event_digest_sha256=None,
+                    event_digest_sha256=_HASH_A, created_at=ts,
+                )
+                dig1 = hashlib.sha256(
+                    storage_agents._event_digest_payload(prev_digest=None, record=rec1, content_sha256=None).encode("utf-8")
+                ).hexdigest()
+                rec2 = AgentActionEventRecord(
+                    event_id="ev-2", project_id="p-live", mission_id="m-erased-1",
+                    agent_id="A1", service_name="orch", event_type="DSAR_MISSION_ERASED", status="SUCCESS",
+                    started_at=ts, payload_summary={}, prev_event_digest_sha256=dig1,
+                    event_digest_sha256=_HASH_B, created_at=ts,
+                )
+                dig2 = hashlib.sha256(
+                    storage_agents._event_digest_payload(prev_digest=dig1, record=rec2, content_sha256=None).encode("utf-8")
+                ).hexdigest()
                 cur.execute(
                     "INSERT INTO agent_action_events (event_id, project_id, mission_id, agent_id, "
-                    "service_name, event_type, status, started_at, prev_event_digest_sha256, event_digest_sha256) "
-                    "VALUES ('ev-1', 'p-live', 'm-live-1', 'A1', 'orch', 'STEP', 'SUCCESS', NOW(), NULL, %s), "
-                    "('ev-2', 'p-live', 'm-erased-1', 'A1', 'orch', 'DSAR_MISSION_ERASED', 'SUCCESS', NOW(), %s, %s)",
-                    (_HASH_A, _HASH_A, _HASH_B),
+                    "service_name, event_type, status, started_at, prev_event_digest_sha256, event_digest_sha256, created_at) "
+                    "VALUES ('ev-1', 'p-live', 'm-live-1', 'A1', 'orch', 'STEP', 'SUCCESS', %s, NULL, %s, %s), "
+                    "('ev-2', 'p-live', 'm-erased-1', 'A1', 'orch', 'DSAR_MISSION_ERASED', 'SUCCESS', %s, %s, %s, %s)",
+                    (ts, dig1, ts, ts, dig1, dig2, ts),
                 )
                 cur.execute(
                     "INSERT INTO mission_audit_reports (mission_id, audit_id, status, created_at) "
@@ -670,6 +695,7 @@ def test_live_pg16_phase5_migration_rehearsal() -> None:
 
             quiesce = query_live_quiesce_state(conn)
             assert quiesce["ambiguous_spend_reservations"] == 0
+            assert quiesce["reserved_spend_reservations"] == 0
             assert quiesce["pg_lsn"] is not None
 
             replay = replay_dsar_erasure_tombstones_pg(conn, dry_run=False)
@@ -683,3 +709,479 @@ def test_live_pg16_phase5_migration_rehearsal() -> None:
                         sql.Identifier(temp_db)
                     )
                 )
+
+
+# ---------------------------------------------------------------------------
+# 6. Phase 05 audit remediation regression tests (#311)
+# ---------------------------------------------------------------------------
+
+
+def test_aud22_digest_recompute_hex_format_and_forged_prune_anchor() -> None:
+    from datetime import UTC, datetime
+
+    from orchestrator import storage_agents
+    from orchestrator.models import AgentActionEventRecord
+
+    ts = datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC)
+    rec = AgentActionEventRecord(
+        event_id="e1", project_id="p1", mission_id="m1", agent_id="A1",
+        service_name="orch", event_type="STEP", status="SUCCESS", started_at=ts,
+        payload_summary={"ok": True}, prev_event_digest_sha256=None,
+        event_digest_sha256=_HASH_A, created_at=ts,
+    )
+    good_digest = hashlib.sha256(
+        storage_agents._event_digest_payload(prev_digest=None, record=rec, content_sha256=None).encode("utf-8")
+    ).hexdigest()
+    full_event = {
+        "event_id": "e1", "project_id": "p1", "mission_id": "m1", "agent_id": "A1",
+        "service_name": "orch", "event_type": "STEP", "status": "SUCCESS",
+        "started_at": ts.isoformat().replace("+00:00", "Z"),
+        "ended_at": None, "duration_ms": None, "payload_summary": {"ok": True},
+        "content_sha256": None, "blob_ref": None, "prev_event_digest_sha256": None,
+        "event_digest_sha256": good_digest, "created_at": ts.isoformat().replace("+00:00", "Z"),
+    }
+    good = verify_agent_action_events_chain([full_event], require_digest_recompute=True)
+    assert good["valid"] is True
+    assert len(good["terminal_hash"]) == 64
+
+    # Tampered payload with original stored hash must fail recomputation.
+    tampered = {**full_event, "payload_summary": {"ok": False}}
+    assert verify_agent_action_events_chain([tampered], require_digest_recompute=True)["valid"] is False
+
+    # Missing payload columns fail closed when require_digest_recompute=True.
+    minimal = {"event_id": "e1", "project_id": "p1", "prev_event_digest_sha256": None, "event_digest_sha256": good_digest}
+    assert verify_agent_action_events_chain([minimal], require_digest_recompute=True)["valid"] is False
+
+    # Non-64-hex digest rejected.
+    bad_hex = {"event_id": "e1", "project_id": "p1", "prev_event_digest_sha256": None, "event_digest_sha256": "not-hex"}
+    assert verify_agent_action_events_chain([bad_hex])["broken_events"][0]["reason"] == "invalid_event_digest_format"
+
+    # Forged CHAIN_PRUNE_ANCHOR with prev=NULL after genesis rejected!
+    forged = verify_agent_action_events_chain([
+        {"event_id": "e1", "project_id": "p1", "event_type": "STEP", "prev_event_digest_sha256": None, "event_digest_sha256": _HASH_A},
+        {"event_id": "a1", "project_id": "p1", "event_type": "CHAIN_PRUNE_ANCHOR", "prev_event_digest_sha256": None, "event_digest_sha256": _HASH_B},
+    ])
+    assert forged["valid"] is False
+    assert forged["broken_events"][0]["reason"] == "forged_prune_anchor_after_genesis"
+
+    # Terminal hash mismatch fails closed on continuity & action events.
+    bad_term = verify_audit_table_continuity(
+        "mission_audit_reports",
+        [{"id": 1, "audit_id": "a1", "report_json": "{}"}],
+        expected_terminal_hash=_HASH_C,
+    )
+    assert bad_term["valid"] is False
+    assert bad_term["broken_events"][0]["reason"] == "terminal_hash_mismatch"
+
+
+def test_aud40_cutover_persists_state_first_and_refuses_fence_downgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state_file = tmp_path / "state.json"
+    fence_file = tmp_path / "fence.json"
+    pointer_file = tmp_path / "pointer.json"
+    state = _make_state(phase="reconciling", cutover_epoch=1)
+    state.save_atomic(state_file)
+
+    from orchestrator import state_migration as sm_mod
+    from orchestrator import state_migration_reconcile as rec_mod
+
+    real_sm_write = sm_mod.write_json_atomic
+    real_rec_write = rec_mod.write_json_atomic
+    writes: list[Path] = []
+
+    def fail_on_state(path: Path, payload: Any) -> None:
+        writes.append(path)
+        if path == state_file:
+            raise OSError("injected state write failure")
+        real_sm_write(path, payload)
+
+    def record_rec_write(path: Path, payload: Any) -> None:
+        writes.append(path)
+        real_rec_write(path, payload)
+
+    monkeypatch.setattr(sm_mod, "write_json_atomic", fail_on_state)
+    monkeypatch.setattr(rec_mod, "write_json_atomic", record_rec_write)
+    with pytest.raises(OSError, match="injected state write failure"):
+        execute_cutover(
+            state, active_pointer_path=pointer_file, v4_target="/v4",
+            v3_terminal_seq=5, v3_terminal_hash=_HASH_B,
+            reconciliation_ok=True, protections_ok=True,
+            state_file=state_file, fence_lock_path=fence_file,
+        )
+    assert not pointer_file.exists()
+    assert not fence_file.exists()
+    assert writes == [state_file]
+
+    # Fence epoch downgrade/reuse refused before touching state or pointer.
+    monkeypatch.setattr(sm_mod, "write_json_atomic", real_sm_write)
+    monkeypatch.setattr(rec_mod, "write_json_atomic", real_rec_write)
+    WorkspaceFenceLock("inst-test-001", "v4", 5, "2026-01-01T00:00:00Z", _HASH_A).save_atomic(fence_file)
+    with pytest.raises(MigrationFenceError, match="downgrade"):
+        execute_cutover(
+            state, active_pointer_path=pointer_file, v4_target="/v4",
+            v3_terminal_seq=5, v3_terminal_hash=_HASH_B,
+            reconciliation_ok=True, protections_ok=True,
+            state_file=state_file, fence_lock_path=fence_file,
+        )
+    assert not pointer_file.exists()
+    assert MigrationStateRecord.load(state_file).phase == "reconciling"
+
+    # Successful cutover persists strictly in order: state_file -> fence_lock -> active_pointer.
+    writes.clear()
+    fence_file.unlink()
+    monkeypatch.setattr(sm_mod, "write_json_atomic", lambda p, d: (writes.append(p), real_sm_write(p, d)))
+    monkeypatch.setattr(rec_mod, "write_json_atomic", lambda p, d: (writes.append(p), real_rec_write(p, d)))
+    execute_cutover(
+        state, active_pointer_path=pointer_file, v4_target="/v4",
+        v3_terminal_seq=5, v3_terminal_hash=_HASH_B,
+        reconciliation_ok=True, protections_ok=True,
+        state_file=state_file, fence_lock_path=fence_file,
+    )
+    assert writes == [state_file, fence_file, pointer_file]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"nightshift_paused": "false", "workers_drained": True, "ambiguous_spend_reservations": 0, "snapshot_epoch": 1, "pg_lsn": "0/1"},
+        {"nightshift_paused": True, "workers_drained": 1, "ambiguous_spend_reservations": 0, "snapshot_epoch": 1, "pg_lsn": "0/1"},
+        {"nightshift_paused": True, "workers_drained": True, "ambiguous_spend_reservations": -1, "snapshot_epoch": 1, "pg_lsn": "0/1"},
+        {"nightshift_paused": True, "workers_drained": True, "ambiguous_spend_reservations": True, "snapshot_epoch": 1, "pg_lsn": "0/1"},
+        {"nightshift_paused": True, "workers_drained": True, "ambiguous_spend_reservations": 0, "in_flight_missions": -2, "snapshot_epoch": 1, "pg_lsn": "0/1"},
+        {"nightshift_paused": True, "workers_drained": True, "ambiguous_spend_reservations": 0, "snapshot_epoch": True, "pg_lsn": "0/1"},
+        {"nightshift_paused": True, "workers_drained": True, "ambiguous_spend_reservations": 0, "snapshot_epoch": 1.5, "pg_lsn": "0/1"},
+        {"nightshift_paused": True, "workers_drained": True, "ambiguous_spend_reservations": 0, "snapshot_epoch": 1, "pg_lsn": "bad"},
+        {"nightshift_paused": True, "workers_drained": True, "ambiguous_spend_reservations": 0, "snapshot_epoch": 1, "pg_lsn": "0/0"},
+    ],
+)
+def test_aud21_quiesce_barrier_rejects_malformed_inputs(kwargs: dict[str, Any]) -> None:
+    with pytest.raises((MigrationPolicyError, MigrationQuiesceError)):
+        evaluate_quiesce_barrier(**kwargs)
+
+
+def test_aud24_dsar_replay_scrubs_children_and_preserves_project_id() -> None:
+    executed: list[tuple[str, Any]] = []
+
+    class _FakeCursor:
+        def __init__(self) -> None:
+            self._rows: list[Any] = []
+            self.rowcount = 1
+
+        def __enter__(self) -> _FakeCursor:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def execute(self, sql: str, params: Any = None) -> None:
+            executed.append((sql, params))
+            if "to_regclass" in sql:
+                self._rows = [("public.tbl",)]
+            elif "FROM public.agent_action_events" in sql:
+                self._rows = [("m-erased",)]
+            elif "FROM public.missions" in sql:
+                self._rows = [("m-erased", "proj-keep")]
+            else:
+                self._rows = []
+
+        def fetchone(self) -> Any:
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self) -> list[Any]:
+            return list(self._rows)
+
+    class _FakeTx:
+        def __enter__(self) -> _FakeTx:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+    class _FakeConn:
+        def transaction(self) -> _FakeTx:
+            return _FakeTx()
+
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+    res = replay_dsar_erasure_tombstones_pg(_FakeConn(), dry_run=False)
+    assert res["replayed_mission_ids"] == ["m-erased"]
+    assert "mission_state_events" in res["deleted_rows"]
+    assert "project_sprint_items" in res["deleted_rows"]
+    assert any("'[ERASED BY DSAR]'" in sql and "'erased', true" in sql and "COALESCE(NULLIF(%s::text" in sql for sql, _ in executed)
+    assert any("COALESCE(metadata_json->>'erased', 'false') <> 'true'" in sql for sql, _ in executed)
+    assert any("NULLIF(object_id, '')" in sql and "payload_summary_json->>'mission_id'" in sql for sql, _ in executed)
+
+
+def test_missing_audit_tables_and_replica_trigger_fail_closed() -> None:
+    class _MissingTblCur:
+        def __enter__(self) -> _MissingTblCur:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def execute(self, sql: str, params: Any = None) -> None:
+            return None
+
+        def fetchone(self) -> Any:
+            return (None,)
+
+    class _MissingTblConn:
+        def cursor(self) -> _MissingTblCur:
+            return _MissingTblCur()
+
+    chains = verify_pg_audit_chains(_MissingTblConn())
+    assert chains["valid"] is False
+    assert set(chains["missing_tables"]) == {"agent_action_events", "mission_audit_reports", "llm_usage_events"}
+
+    prots = verify_pg_audit_protections(_MissingTblConn())
+    assert prots["valid"] is False
+    assert set(prots["missing_tables"]) == {"agent_action_events", "mission_audit_reports", "llm_usage_events"}
+
+    # Replica-only trigger ('R') must be rejected.
+    class _ReplicaCur:
+        def __init__(self) -> None:
+            self._row: Any = None
+
+        def __enter__(self) -> _ReplicaCur:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def execute(self, sql: str, params: Any = None) -> None:
+            if "pg_trigger" in sql:
+                self._row = ("R", "public", "enforce_audit_immutability")
+            elif "to_regclass" in sql:
+                self._row = ("public.tbl", None)
+            elif "has_table_privilege" in sql:
+                self._row = (False,)
+            else:
+                self._row = None
+
+        def fetchone(self) -> Any:
+            return self._row
+
+        def fetchall(self) -> list[Any]:
+            return []
+
+    class _ReplicaConn:
+        def cursor(self) -> _ReplicaCur:
+            return _ReplicaCur()
+
+    rep_prot = verify_pg_audit_protections(_ReplicaConn())
+    assert rep_prot["valid"] is False
+    assert "agent_action_events" in rep_prot["triggers_missing_v017"]
+
+
+def test_state_fence_strict_rfc3339_unknown_keys_and_epoch_checks(tmp_path: Path) -> None:
+    # Pre-commit explicit null cutover_committed_at key rejected.
+    bad_state = _make_state(phase="reconciling").to_dict()
+    bad_state["cutover_committed_at"] = None
+    with pytest.raises(MigrationPolicyError, match="cutover_committed_at"):
+        MigrationStateRecord.from_dict(bad_state)
+
+    # Committed migration with epoch 0 rejected.
+    bad_committed = _make_state(phase="reconciling").to_dict()
+    bad_committed["phase"] = "committed"
+    bad_committed["cutover_epoch"] = 0
+    bad_committed["cutover_committed_at"] = "2026-01-01T00:00:00Z"
+    with pytest.raises(MigrationPolicyError, match="cutover_epoch"):
+        MigrationStateRecord.from_dict(bad_committed)
+
+    # Non-string installation_id rejected (no int coercion).
+    bad_id = _make_state(phase="reconciling").to_dict()
+    bad_id["installation_id"] = 12345
+    with pytest.raises(MigrationPolicyError, match="string"):
+        MigrationStateRecord.from_dict(bad_id)
+
+    # Strict RFC 3339 rejects lowercase 't'/'z' and year 0000.
+    for bad_ts in ("2026-01-01t00:00:00z", "0000-01-01T00:00:00Z", "2026-01-01T00:00:60Z"):
+        d = _make_state(phase="reconciling").to_dict()
+        d["updated_at"] = bad_ts
+        with pytest.raises(MigrationPolicyError):
+            MigrationStateRecord.from_dict(d)
+
+    # Unknown keys rejected in WorkspaceFenceLock.load.
+    fence_path = tmp_path / "fence.json"
+    fence_doc = WorkspaceFenceLock("ws-1", "v4", 2, "2026-01-01T00:00:00Z", _HASH_A).to_dict()
+    fence_doc["extra_field"] = "nope"
+    fence_path.write_text(json.dumps(fence_doc), encoding="utf-8")
+    with pytest.raises(MigrationFenceError, match="unexpected"):
+        WorkspaceFenceLock.load(fence_path)
+
+
+def test_worktree_git_case_objects_and_branch_hardening(tmp_path: Path) -> None:
+    ws = tmp_path / "workspaces"
+    (ws / "objects" / "nested").mkdir(parents=True)
+    (ws / "objects" / "nested" / ".GIT").write_text("gitdir: C:/old/.git/worktrees/n\n", encoding="utf-8")
+    assert len(detect_worktree_git_pointers(ws)) == 1
+
+    plan = rematerialize_worktree_plan(tmp_path / "repo.git", Path("--detach"), branch="feat/ok")
+    assert plan["command"][4:6] == ["add", "--"]
+    assert plan["command"][6] == "--detach"
+    with pytest.raises(MigrationPolicyError):
+        rematerialize_worktree_plan(tmp_path / "repo.git", tmp_path / "wt", branch="bad@{0}")
+    with pytest.raises(MigrationPolicyError):
+        rematerialize_worktree_plan(tmp_path / "repo.git", tmp_path / "wt", branch="bad.lock")
+
+
+def test_cli_restore_reconcile_cold_recover_crypto_and_dsar_ts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(_base_manifest()), encoding="utf-8")
+
+    # restore --execute requires --encrypted-archive AND --dest.
+    assert migrate_cli.main(["restore", "--manifest", str(manifest_path), "--target-dir", str(tmp_path / "tgt"), "--execute"]) == 1
+    assert "encrypted-archive" in json.loads(capsys.readouterr().err)["error"]
+
+    # reconcile --execute fails closed when STORAGE_SQL_POSTGRES_URL unset.
+    monkeypatch.delenv("STORAGE_SQL_POSTGRES_URL", raising=False)
+    assert migrate_cli.main(["reconcile", "--manifest", str(manifest_path), "--execute"]) == 1
+    assert "STORAGE_SQL_POSTGRES_URL" in json.loads(capsys.readouterr().err)["error"]
+
+    # cold-recover refuses --output inside --read-only-root and missing root.
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    assert migrate_cli.main(["cold-recover", "--installation-id", "inst-1", "--read-only-root", str(ro), "--output", str(ro / "out.json")]) == 1
+    assert "read-only-root" in json.loads(capsys.readouterr().err)["error"]
+    with pytest.raises(MigrationPolicyError, match="read_only_root"):
+        build_cold_recovery_inventory(tmp_path / "missing-ro", installation_id="inst-1")
+
+    # Strict KEK hex / whitespace passphrase rejected.
+    monkeypatch.setenv("MIGRATION_KEK_HEX", " " + _HASH_A)
+    with pytest.raises(MigrationError):
+        migrate_cli._load_crypto_env()
+    monkeypatch.delenv("MIGRATION_KEK_HEX", raising=False)
+    monkeypatch.setenv("MIGRATION_PASSPHRASE", "   ")
+    with pytest.raises(MigrationError, match="whitespace"):
+        migrate_cli._load_crypto_env()
+    monkeypatch.delenv("MIGRATION_PASSPHRASE", raising=False)
+
+    # DSN credentials sanitized from error output.
+    assert "secretpass" not in migrate_cli._sanitize_error(RuntimeError("failed connecting to postgresql://admin:secretpass@db/main"))
+
+    # _run_live_pg_reconcile ok=False when dsar_replay reports resurrections_prevented > 0.
+    class _FakePgConn:
+        def __enter__(self) -> _FakePgConn:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def cursor(self) -> Any:
+            class _C:
+                def __enter__(self) -> _C:
+                    return self
+
+                def __exit__(self, *args: Any) -> None:
+                    return None
+
+                def execute(self, *args: Any) -> None:
+                    return None
+
+            return _C()
+
+        def rollback(self) -> None:
+            return None
+
+    import types
+
+    monkeypatch.setitem(sys.modules, "psycopg", types.SimpleNamespace(connect=lambda *a, **k: _FakePgConn()))
+    import orchestrator.state_migration as sm_mod
+    import orchestrator.state_migration_reconcile as smr_mod
+
+    monkeypatch.setattr(smr_mod, "verify_pg_audit_chains", lambda c: {"valid": True})
+    monkeypatch.setattr(smr_mod, "verify_pg_sequences", lambda c: {"valid": True})
+    monkeypatch.setattr(smr_mod, "verify_pg_audit_protections", lambda c: {"valid": True})
+    monkeypatch.setattr(sm_mod, "query_live_quiesce_state", lambda c: {"quiesced": True})
+    monkeypatch.setattr(sm_mod, "replay_dsar_erasure_tombstones_pg", lambda c, dry_run=True: {"resurrections_prevented": 1})
+    assert migrate_cli._run_live_pg_reconcile("postgresql://u:p@h/d")["ok"] is False
+
+    # DSAR tombstone tie-break parses RFC 3339 offsets (not lexicographic string compare).
+    tombstones = extract_dsar_erasure_tombstones([
+        {"event_id": "e-older", "event_type": "DSAR_MISSION_ERASED", "mission_id": "m1", "created_at": "2026-01-01T12:00:00Z"},
+        {"event_id": "e-newer", "event_type": "DSAR_MISSION_ERASED", "mission_id": "m1", "created_at": "2026-01-01T12:00:00.500+00:00"},
+    ])
+    assert tombstones[0]["event_id"] == "e-newer"
+
+
+def test_reconcile_guards_disk_ledger_decrypt_and_snapshot(tmp_path: Path) -> None:
+    # check_free_disk_space rejects bool & non-finite multiplier, walks to existing ancestor.
+    with pytest.raises(MigrationError):
+        check_free_disk_space(tmp_path, True, free_bytes_override=100)  # type: ignore[arg-type]
+    with pytest.raises(MigrationError, match="finite"):
+        check_free_disk_space(tmp_path, 10, multiplier=float("nan"), free_bytes_override=100)
+    deep = tmp_path / "a" / "b" / "c"
+    assert check_free_disk_space(deep, 1)["ok"] is True
+
+    # compare_reconciliation_snapshots rejects bool and NaN.
+    bad_snap = ReconciliationSnapshot(True, 0, 0, 0, Decimal("0"), {})  # type: ignore[arg-type]
+    good_snap = ReconciliationSnapshot(1, 0, 0, 0, Decimal("0"), {})
+    with pytest.raises(MigrationError, match="non-negative integer"):
+        compare_reconciliation_snapshots(bad_snap, good_snap)
+    with pytest.raises(MigrationError, match="finite"):
+        compare_reconciliation_snapshots(ReconciliationSnapshot(0, 0, 0, 0, Decimal("NaN"), {}), good_snap)
+
+    # Corrupt import ledger fails closed.
+    ledger = tmp_path / "migration_import_ledger.json"
+    ledger.write_text('{"imports": []}', encoding="utf-8")
+    with pytest.raises(MigrationError, match="corrupt import ledger"):
+        record_import_committed(tmp_path, _HASH_A)
+
+    # Decrypt validates expected_sha256 before decrypting and preserves pre-existing dest.
+    if _has_backup_encryption():
+        dest = tmp_path / "existing.bin"
+        dest.write_bytes(b"keep-me")
+        enc = tmp_path / "dummy.enc"
+        enc.write_bytes(b"not-an-envelope")
+        with pytest.raises(MigrationPolicyError):
+            decrypt_and_verify_archive_artifact(enc, dest, expected_sha256="not-hex", kek=b"k" * 32)
+        assert dest.read_bytes() == b"keep-me"
+        with pytest.raises(ArchiveIntegrityError):
+            decrypt_and_verify_archive_artifact(enc, dest, expected_sha256=_HASH_A, kek=b"k" * 32)
+        assert dest.read_bytes() == b"keep-me"
+
+    # Signing key must be bytes/bytearray and committed_at must be strict RFC 3339.
+    with pytest.raises(MigrationPolicyError, match="bytes"):
+        build_migration_committed_tombstone(
+            installation_id="inst-1", v3_terminal_seq=1, v3_terminal_hash=_HASH_A,
+            archive_manifest_sha256=_HASH_B, cutover_epoch=1,
+            signing_key="string-not-bytes",  # type: ignore[arg-type]
+        )
+    with pytest.raises(MigrationPolicyError, match="RFC 3339"):
+        build_migration_committed_tombstone(
+            installation_id="inst-1", v3_terminal_seq=1, v3_terminal_hash=_HASH_A,
+            archive_manifest_sha256=_HASH_B, cutover_epoch=1,
+            committed_at="2026-01-01t00:00:00z",
+        )
+
+    # Descending sequence check.
+    seq_desc = check_sequences_past_max_id([
+        {"table": "t", "column": "id", "sequence": "s", "min_id": 5, "last_value": 6, "is_called": True, "increment_by": -1}
+    ])
+    assert seq_desc["valid"] is False
+
+    # collect_installation_inventory validates schema_version.
+    with pytest.raises(MigrationPolicyError, match="schema_version"):
+        collect_installation_inventory(installation_id="inst-1", schema_version=CURRENT_MAX_SCHEMA_VERSION + 1)
+    with pytest.raises(MigrationPolicyError, match="schema_version"):
+        collect_installation_inventory(installation_id="inst-1", schema_version=True)  # type: ignore[arg-type]
+
+    # Symlink parent rejected in host state scan when supported.
+    if hasattr(os, "symlink"):
+        real_dir = tmp_path / "real_vault"
+        real_dir.mkdir()
+        (real_dir / "vault.json").write_text("{}", encoding="utf-8")
+        appdata = tmp_path / "appdata"
+        appdata.mkdir()
+        try:
+            os.symlink(real_dir, appdata / "vault", target_is_directory=True)
+        except OSError:
+            pass
+        else:
+            with pytest.raises(MigrationPolicyError, match="symlink|reparse"):
+                collect_installation_inventory(installation_id="inst-sym", appdata_dir=appdata)

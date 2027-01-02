@@ -43,10 +43,11 @@ pub use job_lifecycle::{
     MAX_JOB_OUTPUT_BYTES, MAX_REGISTRY_FILE_BYTES,
 };
 pub use migration_state::{
-    check_fence_allows_write, is_valid_rfc3339_timestamp, validate_migration_state,
-    validate_transition, validate_workspace_fence, ConsistencyLevel, FenceOwner, MigrationPhase,
-    MigrationStateError, MigrationStateRecord, WorkspaceFenceLock, MAX_MIGRATION_STATE_FILE_BYTES,
-    MIGRATION_STATE_FILENAME, MIGRATION_STATE_SCHEMA_VERSION, WORKSPACE_FENCE_FILENAME,
+    check_fence_allows_write, is_valid_opaque_id, is_valid_rfc3339_timestamp,
+    validate_migration_state, validate_transition, validate_workspace_fence, ConsistencyLevel,
+    FenceOwner, MigrationPhase, MigrationStateError, MigrationStateRecord, WorkspaceFenceLock,
+    MAX_MIGRATION_STATE_FILE_BYTES, MIGRATION_STATE_FILENAME, MIGRATION_STATE_SCHEMA_VERSION,
+    WORKSPACE_FENCE_FILENAME,
 };
 pub use pki::{
     evaluate_pki_policy, CertPolicyInput, ExtendedKeyUsage, KeyAlgorithm, PkiEvaluation,
