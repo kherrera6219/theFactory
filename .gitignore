@@ -89,3 +89,6 @@ pytest_full_run.txt
 # Presentations and slide decks
 *.pptx
 
+# Rust Phase 02 build outputs
+runtime/target/
+

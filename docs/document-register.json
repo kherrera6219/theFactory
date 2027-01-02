@@ -876,6 +876,16 @@
         "TF-26-001": "1.1.5",
         "TF-26-007": "1.0.4"
       }
+    },
+    {
+      "release": "2027.01.01.8",
+      "application": "3.1.1",
+      "summary": "Record Phase 02 Rust runtime control workspace, versioned IPC contract, ACL named pipe, and live TS-Rust parity evidence",
+      "changes": {
+        "TF-25-002": "1.4.10",
+        "TF-26-007": "1.0.5",
+        "TF-22-052": "1.0.0"
+      }
     }
   ],
   "documents": {
@@ -3262,12 +3272,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.4.9",
+      "version": "1.4.10",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "e50c2c47ca1babf8fbafac8c25f4afa028a8f61557f2880bb793b37ba1034f3d",
+      "sha256": "f61684ce53ca678e81fddbc7af76539899400b6c437e9ef768853f5742bf3119",
       "modified": "2027-01-01"
     },
     "TF-25-003": {
@@ -3360,9 +3370,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "title": "theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)",
-      "sha256": "02ef5bbe2ba51b23c3c65eb4d6af258ea97f45807eba65956868cb72b7c0207e",
+      "sha256": "09184a1958b8050a0266ba0e914a055ee6415164ab33324ce8474f7cabd1bd5d",
       "modified": "2027-01-01"
     },
     "TF-27-001": {
@@ -5408,6 +5418,17 @@
       "review": "Historical",
       "classification": "Repository",
       "sha256": "5211ad05ec944fc8e1dc047a53a3f41cc563f4ed29576ecb4c040b5e0be098b0"
+    },
+    "TF-22-052": {
+      "path": "docs/evidence/phase02_rust_runtime_2027-01-01.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "Phase 02 Rust Runtime Control & Authenticated Local IPC Evidence (2027-01-01)",
+      "sha256": "d88654abb9728d7be99c29f9b4c7a62be4f146aab6e3abec87200c92cda76fb2",
+      "modified": "2027-01-01"
     }
   }
 }

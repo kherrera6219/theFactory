@@ -1,0 +1,262 @@
+#![forbid(unsafe_code)]
+
+//! Safe detached runtime supervisor library (`02.2`, `GAP-17`).
+//!
+//! Coordinates the OS-enforced exclusive lock, user-SID ACL'd named pipe,
+//! versioned IPC dispatch, lifecycle state machine, and atomic
+//! `runtime-endpoints.json` persistence with zero `unsafe` code.
+
+use std::path::{Path, PathBuf};
+
+use runtime_core::{
+    is_valid_installation_id, parse_request_bytes, read_frame, redact_diagnostics, write_frame,
+    ErrorCode, ProtocolError, RuntimeResponse, RuntimeState, RuntimeStateMachine, Verb,
+};
+use runtime_windows::{
+    allocate_live_endpoints, collect_probe_snapshot, pipe_name_for_install, write_endpoints_atomic,
+    ExclusiveInstallLock, LockError, PipeError, PipeServer, PipeSession,
+};
+use thiserror::Error;
+
+/// Canonical lock filename stored inside `data_dir`.
+pub const LOCK_FILENAME: &str = "runtime.lock";
+
+/// Errors emitted while starting or running the supervisor service.
+#[derive(Debug, Error)]
+pub enum SupervisorError {
+    #[error("invalid installation_id: {0}")]
+    InvalidInstallationId(String),
+    #[error("lock error: {0}")]
+    Lock(#[from] LockError),
+    #[error("pipe error: {0}")]
+    Pipe(#[from] PipeError),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Configuration for [`SupervisorService`].
+#[derive(Debug, Clone)]
+pub struct SupervisorConfig {
+    pub installation_id: String,
+    pub data_dir: PathBuf,
+    pub pipe_name: String,
+    pub expected_manifest_sha256: Option<String>,
+}
+
+impl SupervisorConfig {
+    /// Builds a config using the canonical pipe name for `installation_id`.
+    #[must_use]
+    pub fn new(installation_id: impl Into<String>, data_dir: impl Into<PathBuf>) -> Self {
+        let id = installation_id.into();
+        let pipe_name = pipe_name_for_install(&id);
+        Self {
+            installation_id: id,
+            data_dir: data_dir.into(),
+            pipe_name,
+            expected_manifest_sha256: None,
+        }
+    }
+}
+
+/// Runs a one-shot, read-only host probe and returns a schema-valid [`RuntimeResponse`].
+#[must_use]
+pub fn run_probe_oneshot(data_dir: &Path) -> RuntimeResponse {
+    let snapshot = collect_probe_snapshot(data_dir);
+    let mut resp = RuntimeResponse::ok(
+        "probe-oneshot",
+        "probe-local",
+        0,
+        RuntimeState::Stopped,
+        redact_diagnostics(&["read-only host probe completed".to_owned()]),
+    );
+    resp.probe_snapshot = Some(snapshot);
+    resp
+}
+
+/// Detached single-owner supervisor holding both the OS lock and ACL'd pipe.
+pub struct SupervisorService {
+    _lock: ExclusiveInstallLock,
+    pipe: PipeServer,
+    data_dir: PathBuf,
+    state_machine: RuntimeStateMachine,
+    whpx_available: bool,
+}
+
+impl SupervisorService {
+    /// Acquires the exclusive OS lock, binds the user-SID ACL'd named pipe, and
+    /// initializes the lifecycle state machine.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SupervisorError`] if `installation_id` is invalid, another
+    /// instance holds the lock, or binding the named pipe fails.
+    pub fn bind(config: SupervisorConfig) -> Result<Self, SupervisorError> {
+        if !is_valid_installation_id(&config.installation_id) {
+            return Err(SupervisorError::InvalidInstallationId(
+                config.installation_id,
+            ));
+        }
+        let lock_path = config.data_dir.join(LOCK_FILENAME);
+        let lock = ExclusiveInstallLock::acquire(&lock_path)?;
+        let pipe = PipeServer::bind(&config.pipe_name)?;
+        let mut state_machine = RuntimeStateMachine::new(config.installation_id);
+        state_machine.set_expected_manifest_sha256(config.expected_manifest_sha256);
+        let whpx_available = runtime_windows::probe_whpx_available();
+
+        Ok(Self {
+            _lock: lock,
+            pipe,
+            data_dir: config.data_dir,
+            state_machine,
+            whpx_available,
+        })
+    }
+
+    /// Returns the bound named pipe path.
+    #[must_use]
+    pub fn pipe_name(&self) -> &str {
+        self.pipe.pipe_name()
+    }
+
+    /// Returns the current lifecycle state.
+    #[must_use]
+    pub const fn state(&self) -> RuntimeState {
+        self.state_machine.state()
+    }
+
+    /// Runs the detached IPC accept loop until an explicit `stop` (or `remove`)
+    /// verb requests graceful shutdown.
+    ///
+    /// Client disconnects NEVER shut down the supervisor (`GAP-17`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SupervisorError`] only on fatal listener errors.
+    pub fn serve_until_stop(&mut self) -> Result<(), SupervisorError> {
+        loop {
+            let Some((mut session, _identity)) = self.pipe.accept_verified(None)? else {
+                continue;
+            };
+            if handle_session(
+                &self.data_dir,
+                &mut self.state_machine,
+                self.whpx_available,
+                &mut session,
+            ) {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Handles requests on one connected client session until the client
+/// disconnects (returning `false`) or requests graceful shutdown (`true`).
+fn handle_session(
+    data_dir: &Path,
+    state_machine: &mut RuntimeStateMachine,
+    whpx_available: bool,
+    session: &mut PipeSession<'_>,
+) -> bool {
+    loop {
+        let raw = match read_frame(session) {
+            Ok(bytes) => bytes,
+            Err(ProtocolError::PayloadTooLarge { .. }) => {
+                let resp = RuntimeResponse::error(
+                    "oversized-frame",
+                    state_machine.installation_id(),
+                    state_machine.fencing_epoch(),
+                    state_machine.state(),
+                    ErrorCode::PayloadTooLarge,
+                    false,
+                    vec!["frame exceeded max_frame_bytes".to_owned()],
+                );
+                if let Ok(json) = serde_json::to_vec(&resp) {
+                    let _ = write_frame(session, &json);
+                }
+                continue;
+            }
+            Err(ProtocolError::Io(_)) => {
+                // Client disconnected or broke pipe -> remain running (detached daemon).
+                return false;
+            }
+            Err(err) => {
+                let resp = RuntimeResponse::error(
+                    "invalid-frame",
+                    state_machine.installation_id(),
+                    state_machine.fencing_epoch(),
+                    state_machine.state(),
+                    err.error_code(),
+                    false,
+                    redact_diagnostics(&[err.to_string()]),
+                );
+                if let Ok(json) = serde_json::to_vec(&resp) {
+                    let _ = write_frame(session, &json);
+                }
+                continue;
+            }
+        };
+
+        let req = match parse_request_bytes(&raw) {
+            Ok(r) => r,
+            Err(err) => {
+                let resp = RuntimeResponse::error(
+                    "invalid-request",
+                    state_machine.installation_id(),
+                    state_machine.fencing_epoch(),
+                    state_machine.state(),
+                    err.error_code(),
+                    false,
+                    redact_diagnostics(&[err.to_string()]),
+                );
+                if let Ok(json) = serde_json::to_vec(&resp) {
+                    let _ = write_frame(session, &json);
+                }
+                continue;
+            }
+        };
+
+        let mut transition = state_machine.handle_request(&req, whpx_available);
+        if req.verb == Verb::Probe && transition.response.error_code == ErrorCode::None {
+            transition.response.probe_snapshot = Some(collect_probe_snapshot(data_dir));
+        }
+        if transition.should_write_endpoints {
+            match allocate_live_endpoints() {
+                Ok(endpoints) => match write_endpoints_atomic(data_dir, &endpoints) {
+                    Ok(_) => {
+                        transition.response.endpoints = Some(endpoints);
+                    }
+                    Err(err) => {
+                        transition.response = RuntimeResponse::error(
+                            req.request_id,
+                            state_machine.installation_id(),
+                            state_machine.fencing_epoch(),
+                            state_machine.state(),
+                            ErrorCode::InternalError,
+                            true,
+                            redact_diagnostics(&[err.to_string()]),
+                        );
+                    }
+                },
+                Err(err) => {
+                    transition.response = RuntimeResponse::error(
+                        req.request_id,
+                        state_machine.installation_id(),
+                        state_machine.fencing_epoch(),
+                        state_machine.state(),
+                        ErrorCode::PortConflict,
+                        true,
+                        redact_diagnostics(&[err.to_string()]),
+                    );
+                }
+            }
+        }
+        transition.response.diagnostics = redact_diagnostics(&transition.response.diagnostics);
+
+        if let Ok(json) = serde_json::to_vec(&transition.response) {
+            let _ = write_frame(session, &json);
+        }
+        if transition.should_shutdown {
+            return true;
+        }
+    }
+}

@@ -96,6 +96,9 @@ jobs:
           fi
         working-directory: apps/mission-control
 
+      - name: Verify runtime IPC contract types are in sync
+        run: python scripts/gen_runtime_contract.py --check
+
       - name: Validate schemas
         run: |
           python scripts/validate_schemas.py
@@ -1028,6 +1031,37 @@ jobs:
             reports/promotion-decision.json
             reports/cosign
           if-no-files-found: error
+
+  rust-runtime:
+    name: Rust Runtime Control (Windows)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain (1.101.0)
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.101.0
+          rustc --version
+          cargo --version
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path runtime/Cargo.toml --all -- --check
+
+      - name: Clippy (pedantic, deny warnings)
+        run: cargo clippy --manifest-path runtime/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Test Rust workspace (locked)
+        run: cargo test --manifest-path runtime/Cargo.toml --workspace --locked
+
+      - name: Build Rust workspace (locked)
+        run: cargo build --manifest-path runtime/Cargo.toml --workspace --locked
 
   windows-desktop:
     name: Windows Desktop & Electron Build

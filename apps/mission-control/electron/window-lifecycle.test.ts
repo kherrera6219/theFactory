@@ -1,4 +1,5 @@
 // @vitest-environment node
+import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -143,10 +144,12 @@ vi.mock("electron", () => ({
 
 vi.mock("./diagnostics", () => ({
   recordProcessIncident: (...args: unknown[]) => hoisted.recordProcessIncidentMock(...args),
+  generateDiagnostics: vi.fn(() => ""),
 }));
 
 import { IPC_CHANNELS } from "../app/lib/electron-bridge";
 import { STARTUP_STEPS } from "./factory-stack";
+import { isTrustedIpcSender } from "./ipc-handlers";
 import type { TrayController } from "./tray";
 import {
   allowedBundledFileUrls,
@@ -561,5 +564,151 @@ describe("createMainWindow", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(opts.onQuit).toHaveBeenCalledTimes(1);
+  });
+});
+
+function extractBrowserWindowOptionBlocks(source: string): string[] {
+  const blocks: string[] = [];
+  const marker = "new BrowserWindow(";
+  let searchFrom = 0;
+
+  while (searchFrom < source.length) {
+    const startIdx = source.indexOf(marker, searchFrom);
+    if (startIdx === -1) break;
+    const braceStart = source.indexOf("{", startIdx + marker.length);
+    if (braceStart === -1) break;
+
+    let depth = 0;
+    let endIdx = -1;
+    for (let i = braceStart; i < source.length; i += 1) {
+      if (source[i] === "{") depth += 1;
+      else if (source[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+    if (endIdx === -1) break;
+    blocks.push(source.slice(braceStart, endIdx + 1));
+    searchFrom = endIdx + 1;
+  }
+
+  return blocks;
+}
+
+function stripTsComments(source: string): string {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < source.length && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === "\\") {
+          out += source.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
+        out += source[i];
+        if (source[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function stripHtmlComments(source: string): string {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    if (source.startsWith("<!--", i)) {
+      const end = source.indexOf("-->", i + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    out += source[i];
+    i += 1;
+  }
+  return out;
+}
+
+describe("Electron BrowserWindow hardening invariants (AUD-19)", () => {
+  it("enforces hardened webPreferences on every new BrowserWindow call in window-lifecycle.ts", () => {
+    const lifecycleSource = fs.readFileSync(path.join(__dirname, "window-lifecycle.ts"), "utf-8");
+    const blocks = extractBrowserWindowOptionBlocks(lifecycleSource);
+
+    expect(blocks.length).toBeGreaterThanOrEqual(3);
+    for (const block of blocks) {
+      expect(block).toMatch(/contextIsolation\s*:\s*true/);
+      expect(block).toMatch(/nodeIntegration\s*:\s*false/);
+      expect(block).toMatch(/sandbox\s*:\s*true/);
+      expect(block).not.toMatch(/webSecurity\s*:\s*false/);
+      expect(block).not.toMatch(/webviewTag\s*:\s*true/);
+    }
+  });
+
+  it("contains zero <webview tags in electron/*.html and non-test electron/*.ts", () => {
+    const entries = fs.readdirSync(__dirname);
+    const targets = entries.filter(
+      (name) =>
+        name.endsWith(".html") || (name.endsWith(".ts") && !name.endsWith(".test.ts")),
+    );
+    expect(targets.length).toBeGreaterThan(0);
+
+    for (const fileName of targets) {
+      const raw = fs.readFileSync(path.join(__dirname, fileName), "utf-8");
+      const scrubbed = fileName.endsWith(".html")
+        ? stripHtmlComments(raw)
+        : stripTsComments(raw);
+      expect(scrubbed, `unexpected <webview tag in ${fileName}`).not.toMatch(/<webview\b/i);
+    }
+  });
+
+  it("fails closed in isTrustedIpcSender on missing sender, null origin, cross-origin, and preview paths", () => {
+    const allowedOrigin = "http://127.0.0.1:47631";
+
+    expect(isTrustedIpcSender(undefined, allowedOrigin)).toBe(false);
+    expect(isTrustedIpcSender({}, allowedOrigin)).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: null }, allowedOrigin)).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: "" } }, allowedOrigin)).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: "null" } }, allowedOrigin)).toBe(false);
+    expect(
+      isTrustedIpcSender({ senderFrame: { url: `${allowedOrigin}/missions` } }, "null"),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender({ senderFrame: { url: "https://evil.example/missions" } }, allowedOrigin),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: `${allowedOrigin}/api/local/preview/tok/mission-1/index.html` } },
+        allowedOrigin,
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender({ senderFrame: { url: `${allowedOrigin}/missions` } }, allowedOrigin),
+    ).toBe(true);
   });
 });
