@@ -63,4 +63,10 @@ sed -E \
   :
 } >> "$out"
 
+# Pre-create bind-mounted sandbox workspace directories so Docker does not
+# auto-create them as root:root 0755, which breaks the non-root orchestrator
+# container (UID 10001) on fresh Linux CI runners.
+mkdir -p .sandbox-workspace/workspaces .sandbox-workspace/dep-cache
+chmod 0777 .sandbox-workspace .sandbox-workspace/workspaces .sandbox-workspace/dep-cache
+
 echo "write_ci_env: wrote $out"

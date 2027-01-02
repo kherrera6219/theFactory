@@ -1,13 +1,20 @@
 # Documentation revision history
 
-Document version: 2027.01.01.5
+Document version: 2027.01.01.6
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.5** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.6** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.6 · Application 3.1.1
+
+Record Phase 01 Tier 2 live Debian 12 glibc WHPX vertical slice pass, Rust audit tools readiness, and CI perf-smoke workspace permission fix
+
+- TF-22-051 · 1.0.1 · Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)
+- TF-25-002 · 1.4.8 · Current Handoff
 
 ## 2027.01.01.5 · Application 3.1.1
 

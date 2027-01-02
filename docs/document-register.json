@@ -856,6 +856,15 @@
       "changes": {
         "TF-25-002": "1.4.7"
       }
+    },
+    {
+      "release": "2027.01.01.6",
+      "application": "3.1.1",
+      "summary": "Record Phase 01 Tier 2 live Debian 12 glibc WHPX vertical slice pass, Rust audit tools readiness, and CI perf-smoke workspace permission fix",
+      "changes": {
+        "TF-22-051": "1.0.1",
+        "TF-25-002": "1.4.8"
+      }
     }
   ],
   "documents": {
@@ -3078,9 +3087,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "title": "Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)",
-      "sha256": "92fa0fd83f5b9e67dac61d55f5480e903dc08c445d934e12c9463a00a0310207",
+      "sha256": "0acebe6f53ef3ba92d6701f0e00a162bd8c97186f1c9c073853e3b554d36b994",
       "modified": "2027-01-01"
     },
     "TF-23-001": {
@@ -3242,12 +3251,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.4.7",
+      "version": "1.4.8",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "341a654700becdc1bf44b0d14d8d4000c17e23818f5c6030a4d73046002a9810",
+      "sha256": "6b6811edc01d61603d2dd5302f983c1e6e2f289361920d9c5b582f8d64230813",
       "modified": "2027-01-01"
     },
     "TF-25-003": {

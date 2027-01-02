@@ -198,118 +198,149 @@
     },
     "all_passed": true
   },
-  "tier2_status": "blocked_portable_vmm_not_staged",
+  "tier2_status": "PASS",
   "tier2": {
-    "tier2_status": "blocked_portable_vmm_not_staged",
-    "blocked_reason": "No portable zero-UAC Windows VMM (qemu-system-x86_64.exe with -accel whpx) or SHA-256-pinned Debian 12 Bookworm glibc kernel/initramfs/rootfs is staged in experiments/windows-runtime/.cache/. Official Windows QEMU binaries at https://qemu.weilnetz.de/w64/ are distributed as NSIS .exe installers with .sha512 checksums (not an official portable .zip with SHA-256). Per Phase 1 rules, no installer/UAC was run and no Docker/WSL/host-Python fake substitute was used.",
-    "fake_substitute_used": false,
-    "docker_used": false,
-    "wsl_used": false,
+    "schema_version": "1.0.0",
+    "tier2_status": "PASS",
+    "execution_mode": "qemu_whpx_debian12_bookworm_glibc",
+    "qemu_source": "program_files",
+    "cpu_model": "max",
+    "docker_used_at_runtime": false,
+    "wsl_used_at_runtime": false,
     "host_python_substituted_for_guest": false,
-    "uac_invoked": false,
-    "installer_executed": false,
-    "assets": {
-      "cache_dir_relative": "experiments/windows-runtime/.cache",
-      "qemu_on_path": false,
-      "found": {
-        "qemu_whpx_binary": false,
-        "kernel": false,
-        "initramfs": false,
-        "rootfs": false,
-        "sha256_manifest": false
-      },
-      "missing": [
-        "qemu-system-x86_64.exe (portable, no installer)",
-        "guest/vmlinuz-debian12-bookworm",
-        "guest/initramfs-debian12-bookworm.img",
-        "guest/debian12-bookworm-slim.squashfs",
-        "guest/SHA256SUMS"
-      ],
-      "sha256_verified": false,
-      "all_ready": false
+    "uac_invoked_at_runtime": false,
+    "defender_realtime_protection": true,
+    "sha256_verified": true,
+    "sha256_digests": {
+      "vmlinuz-debian12-bookworm": "165fada21134f82c70b626727f32a6edd130b00f74a338b61d527e23e7c489ff",
+      "initramfs-debian12-bookworm.img": "a8ff324c5f660c355f5ee6e0c45a0a92db865466be108410866ac8d05f9f502a",
+      "debian12-bookworm-slim.squashfs": "6738d297949813ca7e3b9613b98115517c5c0122ca697457c69c5a6f13c53348"
     },
-    "contract_validation": {
-      "passed": true,
-      "service_vm_os": "debian-12-bookworm-slim",
-      "service_vm_libc": "glibc",
-      "job_vm_os": "debian-12-bookworm-slim",
-      "job_vm_libc": "glibc",
-      "job_vm_nic_mode": "none",
-      "rpc_transport": "virtio-serial",
-      "max_output_bytes": 4194304,
-      "tmpfs_size_bytes": 67108864,
-      "input_mount_readonly": true,
-      "dispose_disk_on_exit": true,
-      "dispose_disk_on_cancel": true,
-      "fixture_ids": [
-        "pass_python",
-        "fail_python",
-        "cancel_long_python"
+    "kernel_config": {
+      "os_family": "debian-12-bookworm-slim",
+      "libc_abi": "glibc",
+      "kernel_release": "6.1.0-61-cloud-amd64",
+      "configs": {
+        "CONFIG_CGROUPS": "y",
+        "CONFIG_TIME_NS": "y",
+        "CONFIG_SECCOMP": "y",
+        "CONFIG_VSOCKETS": "m",
+        "CONFIG_VIRTIO_VSOCKETS": "m",
+        "CONFIG_VIRTIO_BLK": "m",
+        "CONFIG_VIRTIO_CONSOLE": "m",
+        "CONFIG_SQUASHFS": "m",
+        "CONFIG_TMPFS": "y",
+        "CONFIG_BLK_DEV_INITRD": "y"
+      }
+    },
+    "fixtures": {
+      "pass_python": {
+        "passed": true,
+        "guest_exit_code": 0,
+        "total_ms": 2758.746,
+        "guest_probe": {
+          "kernel": "6.1.0-61-cloud-amd64",
+          "libc": [
+            "glibc",
+            "2.36"
+          ],
+          "net_ifaces": [
+            "lo"
+          ],
+          "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+          "python": "3.11.2",
+          "root_ro": true,
+          "root_write_blocked": true,
+          "tmp_bytes": 67108864,
+          "tmp_exec": true,
+          "tmp_write_ok": true
+        },
+        "disk_disposed": true
+      },
+      "fail_python": {
+        "passed": true,
+        "guest_exit_code": 42,
+        "stderr_marker_seen": true,
+        "total_ms": 1281.958,
+        "disk_disposed": true
+      },
+      "cancel_long_python": {
+        "passed": true,
+        "canceled": true,
+        "cancel_latency_ms": 30.655,
+        "cancel_threshold_ms": 1000.0,
+        "total_ms": 1468.241,
+        "disk_disposed": true
+      }
+    },
+    "cold_start_benchmark": {
+      "iterations": 5,
+      "all_passed": true,
+      "samples_ms": [
+        1591.615,
+        1957.461,
+        2084.494,
+        3667.612,
+        2044.602
       ],
-      "required_kernel_configs": [
-        "CONFIG_CGROUPS",
-        "CONFIG_TIME_NS",
-        "CONFIG_SECCOMP",
-        "CONFIG_VSOCK"
+      "min_ms": 1591.615,
+      "median_ms": 2044.602,
+      "mean_ms": 2269.157,
+      "max_ms": 3667.612,
+      "defender_on_scratch_write_median_ms": 0.769,
+      "defender_on_scratch_dispose_median_ms": 1.07,
+      "runs": [
+        {
+          "iteration": 1,
+          "total_ms": 1591.615,
+          "guest_exit_code": 0,
+          "ok": true,
+          "scratch_write_ms": 0.769,
+          "scratch_dispose_ms": 1.07,
+          "disk_deleted": true
+        },
+        {
+          "iteration": 2,
+          "total_ms": 1957.461,
+          "guest_exit_code": 0,
+          "ok": true,
+          "scratch_write_ms": 0.769,
+          "scratch_dispose_ms": 1.263,
+          "disk_deleted": true
+        },
+        {
+          "iteration": 3,
+          "total_ms": 2084.494,
+          "guest_exit_code": 0,
+          "ok": true,
+          "scratch_write_ms": 0.81,
+          "scratch_dispose_ms": 0.987,
+          "disk_deleted": true
+        },
+        {
+          "iteration": 4,
+          "total_ms": 3667.612,
+          "guest_exit_code": 0,
+          "ok": true,
+          "scratch_write_ms": 0.956,
+          "scratch_dispose_ms": 1.238,
+          "disk_deleted": true
+        },
+        {
+          "iteration": 5,
+          "total_ms": 2044.602,
+          "guest_exit_code": 0,
+          "ok": true,
+          "scratch_write_ms": 0.735,
+          "scratch_dispose_ms": 1.054,
+          "disk_deleted": true
+        }
       ]
     },
-    "qemu_command_preview": [
-      "qemu-system-x86_64.exe",
-      "-accel",
-      "whpx",
-      "-machine",
-      "q35",
-      "-cpu",
-      "host",
-      "-m",
-      "512",
-      "-smp",
-      "1",
-      "-nographic",
-      "-no-reboot",
-      "-nic",
-      "none",
-      "-kernel",
-      "guest/vmlinuz-debian12-bookworm",
-      "-initrd",
-      "guest/initramfs-debian12-bookworm.img",
-      "-append",
-      "console=ttyS0 panic=-1 quiet",
-      "-drive",
-      "file=guest/debian12-bookworm-slim.squashfs,if=virtio,format=raw,readonly=on",
-      "-drive",
-      "file=scratch/job-diff.qcow2,if=virtio,format=qcow2",
-      "-device",
-      "virtio-serial-pci",
-      "-chardev",
-      "pipe,id=rpc0,path=thefactory-job-rpc",
-      "-device",
-      "virtserialport,chardev=rpc0,name=org.thefactory.jobrpc.v1"
-    ],
-    "next_steps": [
-      "Stage a verified portable VMM (either a signed Rust WHPX microVM binary or QEMU extracted offline without running the NSIS installer) under experiments/windows-runtime/.cache/qemu/.",
-      "Build or fetch a SHA-256-pinned Debian 12 Bookworm glibc direct-boot kernel (CONFIG_CGROUPS, CONFIG_TIME_NS, CONFIG_SECCOMP, CONFIG_VSOCK), initramfs, and read-only squashfs rootfs into experiments/windows-runtime/.cache/guest/ with a verified SHA256SUMS manifest.",
-      "Run pass_python, fail_python, cancel_long_python, disk disposal, and 5x cold-start + Defender-ON I/O benchmarks before moving ADR-0001 from Provisional to Accepted (D0-Ratified)."
-    ],
-    "fixtures_spec": [
-      {
-        "fixture_id": "pass_python",
-        "code": "print('SLICE_OK')",
-        "expected_exit": "zero",
-        "expected_stdout_contains": "SLICE_OK"
-      },
-      {
-        "fixture_id": "fail_python",
-        "code": "import sys; print('SLICE_ERR', file=sys.stderr); sys.exit(42)",
-        "expected_exit": "nonzero",
-        "expected_stdout_contains": ""
-      },
-      {
-        "fixture_id": "cancel_long_python",
-        "code": "import time\nwhile True:\n    time.sleep(0.1)\n",
-        "expected_exit": "canceled",
-        "expected_stdout_contains": ""
-      }
-    ]
+    "disk_disposal": {
+      "active_remaining": 0,
+      "total_disposed": 8,
+      "all_deleted": true
+    }
   }
 }
