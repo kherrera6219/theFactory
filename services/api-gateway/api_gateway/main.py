@@ -46,6 +46,7 @@ from shared_runtime.http_errors import (
     install_standard_error_handlers,
 )
 from shared_runtime.logging_config import configure_logging
+from shared_runtime.paths import resolve_protocol_path, resolve_repo_root, resolve_schema_path
 from shared_runtime.protocol import ProtocolValidationError  # noqa: F401
 from shared_runtime.redis_stream_consumer import compute_backoff_with_jitter
 from shared_runtime.structured_logging import (
@@ -468,14 +469,9 @@ if AUTH_MODE not in VALID_AUTH_MODES:
 LOGGER.info("api-gateway auth mode active: %s (environment=%s)", AUTH_MODE, ENVIRONMENT)
 _OIDC_JWKS_CLIENT: Any | None = None
 
-if Path("/app/schemas").exists() and Path("/app/protocol").exists():
-    REPO_ROOT = Path("/app")
-else:
-    REPO_ROOT = Path(__file__).resolve().parents[3]
-EVENT_SCHEMA_PATH = Path(
-    os.getenv("EVENT_SCHEMA_PATH", str(REPO_ROOT / "schemas/event.envelope.schema.json"))
-)
-TOPICS_PATH = Path(os.getenv("TOPICS_PATH", str(REPO_ROOT / "protocol/topics.yaml")))
+REPO_ROOT = resolve_repo_root(Path(__file__))
+EVENT_SCHEMA_PATH = resolve_schema_path("event.envelope.schema.json", anchor_file=Path(__file__))
+TOPICS_PATH = resolve_protocol_path("topics.yaml", anchor_file=Path(__file__))
 PM_AGENT_ID = "AGENT-01-PM"
 CEO_AGENT_ID = "AGENT-02-CEO"
 DEFAULT_POD_MANAGER_AGENT_ID = "AGENT-12-PODA-MGR"

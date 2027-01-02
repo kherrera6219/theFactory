@@ -19,6 +19,7 @@ from shared_runtime.distributed_lock import (
     acquire_distributed_lease,
     renew_distributed_lease,
 )
+from shared_runtime.paths import parse_otlp_host_port
 
 from . import milvus_store, neo4j_store, object_store, qdrant_store, storage
 from .data_plane_metrics import observe_optional_adapter_mirror_write
@@ -186,8 +187,13 @@ async def run_bounded_probe(
 
 
 def probe_jaeger() -> bool:
+    raw_endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    endpoint = "http://jaeger:4318/v1/traces" if raw_endpoint is None else raw_endpoint
+    host_port = parse_otlp_host_port(endpoint)
+    if host_port is None:
+        return False
     try:
-        with socket.create_connection(("jaeger", 4318), timeout=0.5):
+        with socket.create_connection(host_port, timeout=0.5):
             return True
     except Exception:
         return False
@@ -195,6 +201,9 @@ def probe_jaeger() -> bool:
 
 async def probe_jaeger_ready() -> bool | None:
     if os.getenv("OTEL_TRACING_ENABLED", "true").lower() not in {"1", "true", "yes", "on"}:
+        return None
+    raw_endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    if raw_endpoint is not None and not raw_endpoint.strip():
         return None
     return bool(
         await run_bounded_probe("jaeger", probe_jaeger, timeout_seconds=0.5, default=False)

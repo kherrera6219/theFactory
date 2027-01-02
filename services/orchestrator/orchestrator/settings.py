@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from shared_runtime.agent_keys import configured_agent_service_key_map
+from shared_runtime.paths import resolve_repo_root
 
 from .agent_registry import AGENT_REGISTRY
 
@@ -337,10 +338,7 @@ def _validate_strict_environment_guards(
 
 
 def load_settings() -> Settings:
-    if Path("/app/schemas").exists() and Path("/app/protocol").exists():
-        repo_root = Path("/app")
-    else:
-        repo_root = Path(__file__).resolve().parents[3]
+    repo_root = resolve_repo_root(Path(__file__))
 
     admin_key = os.getenv("ORCHESTRATOR_ADMIN_API_KEY", "")
     readonly_key = os.getenv("ORCHESTRATOR_READONLY_API_KEY", "")

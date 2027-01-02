@@ -27,6 +27,7 @@ from shared_runtime.agent_keys import (
 )
 from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
+from shared_runtime.paths import resolve_protocol_path, resolve_schema_path
 from shared_runtime.protocol import (
     ProtocolValidationError,
     load_event_schema,
@@ -82,8 +83,8 @@ PAYLOAD_REF_PATTERN = re.compile(r"^registry://")
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _SIGNING_KEY_CACHE: dict[str, Any] = {"path": None, "mtime": None, "key": None}
 
-EVENT_SCHEMA_PATH = Path("/app/schemas/event.envelope.schema.json")
-TOPICS_PATH = Path("/app/protocol/topics.yaml")
+EVENT_SCHEMA_PATH = resolve_schema_path("event.envelope.schema.json", anchor_file=Path(__file__))
+TOPICS_PATH = resolve_protocol_path("topics.yaml", anchor_file=Path(__file__))
 
 TASKS_PROCESSED = Counter(
     "audit_worker_tasks_processed_total",

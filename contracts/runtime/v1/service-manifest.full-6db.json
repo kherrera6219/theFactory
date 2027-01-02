@@ -1,0 +1,665 @@
+{
+  "profile": "full-6db",
+  "pid1_supervisor": "s6-overlay",
+  "kernel_and_pid1_overhead_mb": 512,
+  "headroom_buffer_mb": 512,
+  "vm_memory_cap_mb": 10304,
+  "hard_max_vm_memory_mb": 12288,
+  "hermetic_build": {
+    "source_date_epoch": 1735689600,
+    "normalized_uid_gid": "0:0",
+    "fixed_fs_uuid": "00000000-0000-4000-8000-000000000002",
+    "double_build_sha256_verified": true,
+    "build_a_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "build_b_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "retired_or_host_services": [
+    {
+      "name": "docker-proxy",
+      "disposition": "retired",
+      "memory_mb": 0,
+      "reason": "Docker socket proxy removed in v4 microVM architecture (zero Docker in VM)"
+    },
+    {
+      "name": "sandbox-runner",
+      "disposition": "retired",
+      "memory_mb": 0,
+      "reason": "Replaced by ephemeral Job VMs destroyed at end of shutdown phase 3"
+    },
+    {
+      "name": "dependency-provisioner",
+      "disposition": "retired",
+      "memory_mb": 0,
+      "reason": "Replaced by immutable hermetic Trusted VM image artifacts"
+    },
+    {
+      "name": "mission-control",
+      "disposition": "host",
+      "memory_mb": 0,
+      "reason": "Runs on the Windows host shell outside the Trusted VM memory budget"
+    }
+  ],
+  "services": [
+    {
+      "name": "postgres",
+      "tier": "data",
+      "executable": "/usr/lib/postgresql/16/bin/postgres",
+      "args": ["-D", "/var/lib/thefactory/postgres", "-c", "listen_addresses=127.0.0.1"],
+      "version": "16.4",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000001",
+      "user": "postgres",
+      "group": "postgres",
+      "working_dir": "/var/lib/thefactory/postgres",
+      "data_dir": "/var/lib/thefactory/postgres",
+      "depends_on": [],
+      "health_check": {
+        "type": "tcp",
+        "target": "127.0.0.1:5432",
+        "interval_ms": 2000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 1280,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 5,
+      "shutdown_deadline_ms": 4000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["PGDATA", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD_FILE"]
+    },
+    {
+      "name": "redis",
+      "tier": "data",
+      "executable": "/usr/bin/redis-server",
+      "args": ["/etc/thefactory/redis.conf", "--bind", "127.0.0.1"],
+      "version": "7.2.5",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000002",
+      "user": "redis",
+      "group": "redis",
+      "working_dir": "/var/lib/thefactory/redis",
+      "data_dir": "/var/lib/thefactory/redis",
+      "depends_on": [],
+      "health_check": {
+        "type": "tcp",
+        "target": "127.0.0.1:6379",
+        "interval_ms": 2000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 384,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 1000
+      },
+      "shutdown_phase": 5,
+      "shutdown_deadline_ms": 3000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["REDIS_CONFIG_PATH"]
+    },
+    {
+      "name": "qdrant",
+      "tier": "data",
+      "executable": "/usr/bin/qdrant",
+      "args": ["--config-path", "/etc/thefactory/qdrant.yaml"],
+      "version": "1.11.4",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000003",
+      "user": "qdrant",
+      "group": "qdrant",
+      "working_dir": "/var/lib/thefactory/qdrant",
+      "data_dir": "/var/lib/thefactory/qdrant",
+      "depends_on": [],
+      "health_check": {
+        "type": "http",
+        "target": "http://127.0.0.1:6333/readyz",
+        "interval_ms": 2000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 512,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 5,
+      "shutdown_deadline_ms": 3000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["QDRANT__SERVICE__HOST", "QDRANT__STORAGE__STORAGE_PATH"]
+    },
+    {
+      "name": "pgbouncer",
+      "tier": "data",
+      "executable": "/usr/bin/pgbouncer",
+      "args": ["/etc/thefactory/pgbouncer.ini"],
+      "version": "1.23.1",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000004",
+      "user": "pgbouncer",
+      "group": "pgbouncer",
+      "working_dir": "/run/thefactory/pgbouncer",
+      "data_dir": "/var/lib/thefactory/pgbouncer",
+      "depends_on": ["postgres"],
+      "health_check": {
+        "type": "tcp",
+        "target": "127.0.0.1:6432",
+        "interval_ms": 2000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 64,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 1000
+      },
+      "shutdown_phase": 5,
+      "shutdown_deadline_ms": 1500,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["PGBOUNCER_CONFIG"]
+    },
+    {
+      "name": "seaweedfs",
+      "tier": "data",
+      "executable": "/usr/bin/weed",
+      "args": ["server", "-ip=127.0.0.1", "-ip.bind=127.0.0.1", "-dir=/var/lib/thefactory/object-store"],
+      "version": "3.74",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000015",
+      "user": "seaweedfs",
+      "group": "seaweedfs",
+      "working_dir": "/var/lib/thefactory/object-store",
+      "data_dir": "/var/lib/thefactory/object-store",
+      "depends_on": [],
+      "health_check": {
+        "type": "http",
+        "target": "http://127.0.0.1:9333/cluster/healthz",
+        "interval_ms": 3000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 512,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 5,
+      "shutdown_deadline_ms": 3000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["WEED_DIR", "WEED_S3_PORT"]
+    },
+    {
+      "name": "milvus",
+      "tier": "data",
+      "executable": "/usr/bin/milvus",
+      "args": ["run", "standalone"],
+      "version": "2.4.12",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000016",
+      "user": "milvus",
+      "group": "milvus",
+      "working_dir": "/var/lib/thefactory/milvus",
+      "data_dir": "/var/lib/thefactory/milvus",
+      "depends_on": ["seaweedfs"],
+      "health_check": {
+        "type": "http",
+        "target": "http://127.0.0.1:9091/healthz",
+        "interval_ms": 3000,
+        "timeout_ms": 1000,
+        "retries": 15
+      },
+      "cgroup": {
+        "memory_max_mb": 2048,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 3000
+      },
+      "shutdown_phase": 5,
+      "shutdown_deadline_ms": 5000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["MILVUSCONF", "OBJECT_STORE_ENDPOINT"]
+    },
+    {
+      "name": "neo4j",
+      "tier": "data",
+      "executable": "/usr/bin/neo4j",
+      "args": ["console"],
+      "version": "5.24.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000017",
+      "user": "neo4j",
+      "group": "neo4j",
+      "working_dir": "/var/lib/thefactory/neo4j",
+      "data_dir": "/var/lib/thefactory/neo4j",
+      "depends_on": [],
+      "health_check": {
+        "type": "tcp",
+        "target": "127.0.0.1:7687",
+        "interval_ms": 3000,
+        "timeout_ms": 1000,
+        "retries": 15
+      },
+      "cgroup": {
+        "memory_max_mb": 1536,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 3000
+      },
+      "shutdown_phase": 5,
+      "shutdown_deadline_ms": 5000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["NEO4J_HOME", "NEO4J_CONF"]
+    },
+    {
+      "name": "jaeger",
+      "tier": "observability",
+      "executable": "/usr/bin/jaeger-all-in-one",
+      "args": ["--query.http-server.host-port=127.0.0.1:16686", "--collector.otlp.grpc.host-port=127.0.0.1:4317"],
+      "version": "1.60.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000005",
+      "user": "jaeger",
+      "group": "jaeger",
+      "working_dir": "/var/lib/thefactory/jaeger",
+      "data_dir": "/var/lib/thefactory/jaeger",
+      "depends_on": [],
+      "health_check": {
+        "type": "http",
+        "target": "http://127.0.0.1:14269/",
+        "interval_ms": 5000,
+        "timeout_ms": 1000,
+        "retries": 5
+      },
+      "cgroup": {
+        "memory_max_mb": 128,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 5,
+      "shutdown_deadline_ms": 2000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["SPAN_STORAGE_TYPE", "BADGER_DIRECTORY_VALUE", "BADGER_DIRECTORY_KEY"]
+    },
+    {
+      "name": "orchestrator",
+      "tier": "control",
+      "executable": "/opt/thefactory/bin/orchestrator",
+      "args": ["--bind", "127.0.0.1:8101"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000006",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/orchestrator",
+      "data_dir": "/var/lib/thefactory/orchestrator",
+      "depends_on": ["pgbouncer", "redis", "qdrant", "milvus", "neo4j", "seaweedfs"],
+      "health_check": {
+        "type": "http",
+        "target": "http://127.0.0.1:8101/healthz",
+        "interval_ms": 2000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 768,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 4,
+      "shutdown_deadline_ms": 4000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": true,
+      "scheduler_owner": true,
+      "env_allowlist": [
+        "DATABASE_URL",
+        "REDIS_URL",
+        "QDRANT_URL",
+        "MILVUS_URL",
+        "NEO4J_URL",
+        "OBJECT_STORE_URL",
+        "LOCAL_ONLY_LLM_ENFORCED",
+        "OTEL_EXPORTER_OTLP_ENDPOINT"
+      ]
+    },
+    {
+      "name": "api-gateway",
+      "tier": "api",
+      "executable": "/opt/thefactory/bin/api-gateway",
+      "args": ["--bind", "127.0.0.1:8100"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000007",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/api-gateway",
+      "data_dir": "/var/lib/thefactory/api-gateway",
+      "depends_on": ["orchestrator"],
+      "health_check": {
+        "type": "http",
+        "target": "http://127.0.0.1:8100/healthz",
+        "interval_ms": 2000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 256,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 1000
+      },
+      "shutdown_phase": 1,
+      "shutdown_deadline_ms": 900,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["ORCHESTRATOR_URL", "TLS_CERT_PATH", "TLS_KEY_PATH"]
+    },
+    {
+      "name": "protocol-bus-mcp",
+      "tier": "api",
+      "executable": "/opt/thefactory/bin/protocol-bus-mcp",
+      "args": ["--bind", "127.0.0.1:8102"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000008",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/protocol-bus-mcp",
+      "data_dir": "/var/lib/thefactory/protocol-bus-mcp",
+      "depends_on": ["redis"],
+      "health_check": {
+        "type": "http",
+        "target": "http://127.0.0.1:8102/healthz",
+        "interval_ms": 2000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 256,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 1000
+      },
+      "shutdown_phase": 2,
+      "shutdown_deadline_ms": 4000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["REDIS_URL", "MCP_TRANSPORT_MODE"]
+    },
+    {
+      "name": "dashboard",
+      "tier": "api",
+      "executable": "/opt/thefactory/bin/dashboard",
+      "args": ["--bind", "127.0.0.1:47631"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000009",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/dashboard",
+      "data_dir": "/var/lib/thefactory/dashboard",
+      "depends_on": ["api-gateway"],
+      "health_check": {
+        "type": "http",
+        "target": "http://127.0.0.1:47631/healthz",
+        "interval_ms": 3000,
+        "timeout_ms": 1000,
+        "retries": 10
+      },
+      "cgroup": {
+        "memory_max_mb": 256,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 1000
+      },
+      "shutdown_phase": 1,
+      "shutdown_deadline_ms": 900,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["API_GATEWAY_URL"]
+    },
+    {
+      "name": "pod-a-worker",
+      "tier": "worker",
+      "executable": "/opt/thefactory/bin/pod-worker",
+      "args": ["--pod", "a"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000010",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/workers/pod-a",
+      "data_dir": "/var/lib/thefactory/workers/pod-a",
+      "depends_on": ["redis", "orchestrator"],
+      "health_check": {
+        "type": "exec",
+        "target": "/opt/thefactory/bin/pod-worker --healthcheck --pod a",
+        "interval_ms": 5000,
+        "timeout_ms": 1000,
+        "retries": 5
+      },
+      "cgroup": {
+        "memory_max_mb": 256,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 2,
+      "shutdown_deadline_ms": 4000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["REDIS_URL", "ORCHESTRATOR_URL", "POD_ID"]
+    },
+    {
+      "name": "pod-b-worker",
+      "tier": "worker",
+      "executable": "/opt/thefactory/bin/pod-worker",
+      "args": ["--pod", "b"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000011",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/workers/pod-b",
+      "data_dir": "/var/lib/thefactory/workers/pod-b",
+      "depends_on": ["redis", "orchestrator"],
+      "health_check": {
+        "type": "exec",
+        "target": "/opt/thefactory/bin/pod-worker --healthcheck --pod b",
+        "interval_ms": 5000,
+        "timeout_ms": 1000,
+        "retries": 5
+      },
+      "cgroup": {
+        "memory_max_mb": 256,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 2,
+      "shutdown_deadline_ms": 4000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["REDIS_URL", "ORCHESTRATOR_URL", "POD_ID"]
+    },
+    {
+      "name": "pod-c-worker",
+      "tier": "worker",
+      "executable": "/opt/thefactory/bin/pod-worker",
+      "args": ["--pod", "c"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000012",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/workers/pod-c",
+      "data_dir": "/var/lib/thefactory/workers/pod-c",
+      "depends_on": ["redis", "orchestrator"],
+      "health_check": {
+        "type": "exec",
+        "target": "/opt/thefactory/bin/pod-worker --healthcheck --pod c",
+        "interval_ms": 5000,
+        "timeout_ms": 1000,
+        "retries": 5
+      },
+      "cgroup": {
+        "memory_max_mb": 256,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 2,
+      "shutdown_deadline_ms": 4000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["REDIS_URL", "ORCHESTRATOR_URL", "POD_ID"]
+    },
+    {
+      "name": "pod-d-worker",
+      "tier": "worker",
+      "executable": "/opt/thefactory/bin/pod-worker",
+      "args": ["--pod", "d"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000013",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/workers/pod-d",
+      "data_dir": "/var/lib/thefactory/workers/pod-d",
+      "depends_on": ["redis", "orchestrator"],
+      "health_check": {
+        "type": "exec",
+        "target": "/opt/thefactory/bin/pod-worker --healthcheck --pod d",
+        "interval_ms": 5000,
+        "timeout_ms": 1000,
+        "retries": 5
+      },
+      "cgroup": {
+        "memory_max_mb": 256,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 2,
+      "shutdown_deadline_ms": 4000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["REDIS_URL", "ORCHESTRATOR_URL", "POD_ID"]
+    },
+    {
+      "name": "audit-worker",
+      "tier": "audit",
+      "executable": "/opt/thefactory/bin/audit-worker",
+      "args": ["--loopback-only"],
+      "version": "4.0.0",
+      "digest_sha256": "2000000000000000000000000000000000000000000000000000000000000014",
+      "user": "thefactory",
+      "group": "thefactory",
+      "working_dir": "/opt/thefactory/audit-worker",
+      "data_dir": "/var/lib/thefactory/audit-worker",
+      "depends_on": ["pgbouncer", "redis"],
+      "health_check": {
+        "type": "exec",
+        "target": "/opt/thefactory/bin/audit-worker --healthcheck",
+        "interval_ms": 5000,
+        "timeout_ms": 1000,
+        "retries": 5
+      },
+      "cgroup": {
+        "memory_max_mb": 256,
+        "memory_swap_max_bytes": 0
+      },
+      "restart_policy": {
+        "max_restarts": 3,
+        "window_seconds": 300,
+        "backoff_ms": 2000
+      },
+      "shutdown_phase": 4,
+      "shutdown_deadline_ms": 3000,
+      "loopback_only": true,
+      "enabled": true,
+      "migration_owner": false,
+      "scheduler_owner": false,
+      "env_allowlist": ["DATABASE_URL", "REDIS_URL", "OTEL_EXPORTER_OTLP_ENDPOINT"]
+    }
+  ]
+}

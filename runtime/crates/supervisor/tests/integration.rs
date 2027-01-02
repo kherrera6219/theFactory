@@ -238,3 +238,33 @@ fn probe_oneshot_produces_valid_secret_free_json() {
     assert!(!json.contains("sk-"));
     assert!(!json.contains("S-1-5-"));
 }
+
+#[test]
+fn canonical_service_manifests_validate_and_plan_drain() {
+    let root =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../contracts/runtime/v1");
+    let company_lite = root.join("service-manifest.company-lite.json");
+    let full_6db = root.join("service-manifest.full-6db.json");
+
+    let cl_summary = supervisor::validate_manifest_file(&company_lite).unwrap();
+    assert_eq!(cl_summary.profile, TopologyProfile::CompanyLite);
+    assert_eq!(cl_summary.resident_services, 14);
+    assert_eq!(cl_summary.enabled_services, 13);
+    assert_eq!(cl_summary.resident_memory_mb, 5_184);
+    assert_eq!(cl_summary.vm_memory_cap_mb, 5_888);
+    assert_eq!(cl_summary.hard_max_vm_memory_mb, 6_144);
+    assert_eq!(cl_summary.migration_owner, "orchestrator");
+    assert_eq!(cl_summary.scheduler_owner.as_deref(), Some("orchestrator"));
+    assert!(cl_summary.hermetic_verified);
+
+    let full_summary = supervisor::validate_manifest_file(&full_6db).unwrap();
+    assert_eq!(full_summary.profile, TopologyProfile::Full6db);
+    assert_eq!(full_summary.resident_services, 17);
+    assert!(full_summary.vm_memory_cap_mb <= full_summary.hard_max_vm_memory_mb);
+    assert!(full_summary.hermetic_verified);
+
+    let drain = supervisor::plan_drain_file(&company_lite).unwrap();
+    assert_eq!(drain.total_budget_ms, 30_000);
+    assert_eq!(drain.phases.len(), 5);
+    assert_eq!(drain.phases[2].services.len(), 0);
+}

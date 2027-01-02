@@ -468,6 +468,10 @@ def is_internal_object_store_url(location: str) -> bool:
         if cfg_host and target_host == cfg_host and target_port == cfg_port:
             return True
 
+    enabled_raw = (os.getenv("OBJECT_STORAGE_ENABLED") or "").strip().lower()
+    if enabled_raw in {"0", "false", "no", "off"} and not configured:
+        return False
+
     return target_host == "object-store" and target_port == 9000
 
 

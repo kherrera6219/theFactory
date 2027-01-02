@@ -17,6 +17,16 @@ _ZERO_TRACE_ID = "0" * 32
 _ZERO_SPAN_ID = "0" * 16
 
 
+FORCED_FAILURE_SPAN_REASONS: frozenset[str] = frozenset(
+    {"error", "spend_cap_exceeded", "security_block", "vm_live_failure"}
+)
+
+
+def should_force_sample_span(reason: str) -> bool:
+    """Return True when *reason* requires forced failure span recording."""
+    return str(reason or "").strip().lower() in FORCED_FAILURE_SPAN_REASONS
+
+
 def _enabled() -> bool:
     return os.getenv("OTEL_TRACING_ENABLED", "true").strip().lower() in TRUTHY_VALUES
 
@@ -61,10 +71,14 @@ def configure_tracing(
         LOGGER.warning("tracing disabled (dependencies unavailable): %s", exc)
         return False
 
-    endpoint = os.getenv(
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-        "http://jaeger:4318/v1/traces",
-    ).strip()
+    raw_endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    if raw_endpoint is not None and not raw_endpoint.strip():
+        LOGGER.info(
+            "tracing exporter skipped for %s (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is empty)",
+            service_name,
+        )
+        return False
+    endpoint = (raw_endpoint or "http://jaeger:4318/v1/traces").strip()
     sampler = ParentBased(root=TraceIdRatioBased(_sampling_ratio()))
     resource = Resource.create({"service.name": service_name})
     provider = trace.get_tracer_provider()
@@ -255,7 +269,69 @@ def start_linked_span(
         yield span
 
 
+def record_forced_failure_span(
+    name: str,
+    *,
+    reason: str,
+    attributes: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Record a forced-sampled error span for recognized failure reasons."""
+    normalized_reason = str(reason or "").strip().lower()
+    force_sampled = should_force_sample_span(normalized_reason)
+    merged_attrs: dict[str, Any] = dict(attributes) if attributes else {}
+    merged_attrs["force_sample_reason"] = normalized_reason
+    merged_attrs["force_sampled"] = force_sampled
+
+    result: dict[str, Any] = {
+        "name": name,
+        "reason": normalized_reason,
+        "force_sampled": force_sampled,
+        "recorded": False,
+        "trace_id": None,
+        "span_id": None,
+        "attributes": merged_attrs,
+    }
+    if not force_sampled:
+        return result
+
+    try:
+        from opentelemetry import trace
+        from opentelemetry.trace import Status, StatusCode
+
+        tracer = trace.get_tracer(__name__)
+        with tracer.start_as_current_span(name, attributes=merged_attrs) as span:
+            span.set_status(Status(StatusCode.ERROR, normalized_reason))
+            ctx = span.get_span_context()
+            if ctx is not None and getattr(ctx, "is_valid", False):
+                trace_id = getattr(ctx, "trace_id", 0)
+                span_id = getattr(ctx, "span_id", 0)
+                if isinstance(trace_id, int) and trace_id:
+                    result["trace_id"] = f"{trace_id:032x}"
+                if isinstance(span_id, int) and span_id:
+                    result["span_id"] = f"{span_id:016x}"
+            result["recorded"] = True
+    except Exception as exc:
+        LOGGER.debug("forced failure span skipped for %s: %s", name, exc)
+    return result
+
+
+def flush_traces(timeout_millis: int = 4000) -> bool:
+    """Force-flush buffered OpenTelemetry spans via ``TracerProvider.force_flush``."""
+    try:
+        from opentelemetry import trace
+
+        provider = trace.get_tracer_provider()
+        force_flush = getattr(provider, "force_flush", None)
+        if not callable(force_flush):
+            return False
+        return bool(force_flush(timeout_millis=max(1, int(timeout_millis))))
+    except Exception as exc:
+        LOGGER.debug("trace force_flush skipped: %s", exc)
+        return False
+
+
 __all__ = [
+    "FORCED_FAILURE_SPAN_REASONS",
     "LOGGER",
     "TRUTHY_VALUES",
     "_enabled",
@@ -264,8 +340,11 @@ __all__ = [
     "current_span_id",
     "current_trace_id",
     "extract_trace_headers",
+    "flush_traces",
     "inject_trace_headers",
     "is_valid_traceparent",
     "parse_traceparent",
+    "record_forced_failure_span",
+    "should_force_sample_span",
     "start_linked_span",
 ]

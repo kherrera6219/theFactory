@@ -1,0 +1,182 @@
+{
+  "schema_version": "1.0.0",
+  "phase": "03",
+  "status": "phase3_local_deliverables_verified_guest_boot_pending_phase04",
+  "generated_at_date": "2027-01-01",
+  "branch": "v4/phase-3-supervised-services",
+  "base_commit": "db9dbeb4c77c8300d8f12b7ac03e990f95e98d9a",
+  "pyproject_version": "3.1.1",
+  "reports_dir_gitignored": true,
+  "reports_gitignore_rule": ".gitignore:62:reports/",
+  "honest_pending_scope": {
+    "full_multi_service_trusted_vm_boot": false,
+    "full_guest_build_repair_traversal": false,
+    "pending_phase": "04",
+    "reason": "Full multi-service guest boot and build/repair traversal inside the Trusted VM await Phase 04 Job VM integration."
+  },
+  "evidence_files": {
+    "phase03_markdown": "docs/evidence/phase03_supervised_services_2027-01-01.md",
+    "tracked_exit_json": "docs/evidence/phase-03-exit.json",
+    "local_reports_exit_json": "reports/phase-exits/phase-03.json",
+    "service_manifest_schema": "contracts/runtime/v1/service-manifest.schema.json",
+    "service_manifest_company_lite": "contracts/runtime/v1/service-manifest.company-lite.json",
+    "service_manifest_full_6db": "contracts/runtime/v1/service-manifest.full-6db.json",
+    "config_generator": "scripts/generate_service_configs.py",
+    "paths_module": "shared_runtime/paths.py",
+    "pki_bootstrap_module": "shared_runtime/pki_bootstrap.py",
+    "v022_migration": "services/orchestrator/orchestrator/migrations/V022_durable_spend_reservations.sql",
+    "spend_reservations_db": "services/orchestrator/orchestrator/spend_reservations_db.py"
+  },
+  "work_orders": {
+    "03_1_service_manifest_and_determinism": {
+      "status": "PASS_LOCAL_GUEST_BOOT_PENDING_PHASE04",
+      "schema_draft": "2020-12",
+      "additional_properties": false,
+      "company_lite": {
+        "resident_services": 14,
+        "enabled_services": 13,
+        "resident_memory_mb": 5184,
+        "vm_memory_cap_mb": 5888,
+        "hard_max_vm_memory_mb": 6144,
+        "retired_or_host_entries_zero_mb": 4,
+        "migration_owner": "orchestrator",
+        "scheduler_owner": "orchestrator",
+        "hermetic_verified": true
+      },
+      "full_6db": {
+        "resident_services": 17,
+        "enabled_services": 17,
+        "resident_memory_mb": 9280,
+        "vm_memory_cap_mb": 10304,
+        "hard_max_vm_memory_mb": 12288,
+        "migration_owner": "orchestrator",
+        "scheduler_owner": "orchestrator",
+        "hermetic_verified": true
+      },
+      "deterministic_config_double_build": {
+        "exit_code": 0,
+        "manifest_verified": true,
+        "files_verified": 30,
+        "command_output": "OK: deterministic MANIFEST.sha256 verified (30 files)"
+      }
+    },
+    "03_2_python_wheel_paths_pki_and_hardening": {
+      "status": "PASS_LOCAL",
+      "wheel_artifact": "thefactory-3.1.1-py3-none-any.whl",
+      "wheel_build_exit": 0,
+      "repo_clean_no_build_artifacts": true,
+      "paths_coverage_pct": 95.0,
+      "pki_bootstrap_coverage_pct": 92.0,
+      "paths_and_pki_combined_coverage_pct": 93.1,
+      "pki_default_internal_services": 12,
+      "pki_key_algorithm": "ECDSA_P256",
+      "pki_root_ca_key_mode": "0600",
+      "pki_leaf_ttl_range_days": [90, 365],
+      "pki_dual_eku_and_rfc5280_16byte_serial": true,
+      "pki_dual_ca_overlap_rotation": true,
+      "tracing_forced_failure_spans_and_flush": true,
+      "jaeger_probe_decoupled_via_parse_otlp_host_port": true,
+      "object_store_url_probe_decoupled_when_disabled": true,
+      "local_artifact_store_desktop_opt_in_hmac_strict_perms": true,
+      "local_artifact_store_worm_tier": "best_effort_tamper_detection_only",
+      "local_artifact_store_sec_17a4_compliant": false,
+      "ollama_loopback_guard_added": true,
+      "ruff_exit": 0,
+      "mypy_source_files": 31,
+      "mypy_exit": 0,
+      "pytest_passed": 130,
+      "pytest_suites": 6
+    },
+    "03_3_durable_spend_reservations_v022": {
+      "status": "PASS_LOCAL_AND_LIVE_PG16",
+      "migration_file": "V022_durable_spend_reservations.sql",
+      "table": "llm_spend_reservations",
+      "indexes": [
+        "idx_llm_spend_reservations_mission_state",
+        "idx_llm_spend_reservations_state_lease"
+      ],
+      "feature_flag": "DURABLE_SPEND_RESERVATIONS_ENABLED",
+      "feature_flag_default": false,
+      "pgbouncer_prepare_threshold": null,
+      "decimal_precision": true,
+      "advisory_lock": "pg_advisory_xact_lock(hashtext(%s))",
+      "ruff_exit": 0,
+      "mypy_source_files": 2,
+      "mypy_exit": 0,
+      "offline_pytest_passed": 47,
+      "spend_reservations_db_coverage_pct": 97.39,
+      "live_pg16_pytest_passed": 8,
+      "live_pg16_duration_seconds": 2.77,
+      "live_pg16_concurrency_proof": {
+        "processes": 2,
+        "threads_per_process": 10,
+        "total_concurrent_requests": 20,
+        "sync_primitive": "multiprocessing.Barrier(2)",
+        "cap_usd": "1.00",
+        "per_request_usd": "0.10",
+        "admitted_reserved": 10,
+        "blocked_spend_cap_exceeded": 10,
+        "reserved_sum_usd": "1.00",
+        "ambiguous_blocks_list_and_cap_after_lease_expiry": true,
+        "ambiguous_resists_release": true,
+        "reconcile_ambiguous_clears_blocker": true,
+        "test_container_removed": true
+      }
+    },
+    "03_4_rust_services_probe_fixes_and_ordered_drain": {
+      "status": "PASS_LOCAL_GUEST_EXECUTION_PENDING_PHASE04",
+      "cargo_fmt_exit": 0,
+      "cargo_clippy_exit": 0,
+      "cargo_test_passed": 54,
+      "cargo_test_failed": 0,
+      "crate_tests": {
+        "runtime-core": 34,
+        "runtime-windows": 11,
+        "supervisor_integration": 6,
+        "broker": 3
+      },
+      "cargo_build_exit": 0,
+      "cargo_deny_exit": 0,
+      "cargo_audit_dependencies": 96,
+      "cargo_audit_vulnerabilities": 0,
+      "shutdown_signal_handler": "SetConsoleCtrlHandler",
+      "phase02_probe_followups_fixed": {
+        "os_caption": "Microsoft Windows 11 Home",
+        "hcs_status": "access_denied"
+      },
+      "drain_plan_company_lite": {
+        "phases": 5,
+        "total_budget_ms": 30000,
+        "max_budget_ms": 30000,
+        "retry_after_seconds": 5,
+        "phase3_services": [],
+        "phase3_budget_ms": 12000,
+        "pgbouncer_before_postgres": true
+      }
+    }
+  },
+  "live_cli_checks": {
+    "sanitized": true,
+    "probe_json": {
+      "exit_code": 0,
+      "protocol_version": "1.0",
+      "status": "ok",
+      "error_code": "none",
+      "os_caption": "Microsoft Windows 11 Home",
+      "arch": "x86_64",
+      "is_admin": false,
+      "whpx_available": true,
+      "hcs_status": "access_denied",
+      "hyperv_wmi_status": "skipped_native_whpx",
+      "recommended_backend": "whpx",
+      "free_ram_mb": 19982.2,
+      "free_disk_gb": 170.2,
+      "port_conflicts": [8100, 8101, 8102],
+      "excluded_port_range_count": 9
+    },
+    "validate_manifest_company_lite_exit": 0,
+    "validate_manifest_full_6db_exit": 0,
+    "plan_drain_company_lite_exit": 0,
+    "generate_service_configs_verify_deterministic_exit": 0
+  }
+}

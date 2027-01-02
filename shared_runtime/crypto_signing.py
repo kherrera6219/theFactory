@@ -241,9 +241,13 @@ def verify_payload(
 
 
 def _keystore_path() -> str:
-    explicit = os.getenv("ARTIFACT_SIGNING_KEY_PATH", "").strip()
-    if explicit:
-        return explicit
+    from shared_runtime.paths import resolve_signing_key_path
+
+    if (
+        os.getenv("ARTIFACT_SIGNING_KEY_PATH", "").strip()
+        or os.getenv("FACTORY_SECRETS_DIR", "").strip()
+    ):
+        return resolve_signing_key_path()
     if sys.platform != "win32":
         default_path = Path(_DEFAULT_KEYSTORE_PATH)
         if default_path.exists() or (

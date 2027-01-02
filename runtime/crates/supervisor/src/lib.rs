@@ -9,17 +9,23 @@
 use std::path::{Path, PathBuf};
 
 use runtime_core::{
-    is_valid_installation_id, parse_request_bytes, read_frame, redact_diagnostics, write_frame,
-    ErrorCode, ProtocolError, RuntimeResponse, RuntimeState, RuntimeStateMachine, Verb,
+    is_valid_installation_id, parse_manifest, parse_request_bytes, plan_ordered_drain, read_frame,
+    redact_diagnostics, validate_manifest, write_frame, DrainPlan, ErrorCode, ManifestError,
+    ManifestSummary, ProtocolError, RuntimeResponse, RuntimeState, RuntimeStateMachine,
+    ShutdownPlanError, Verb,
 };
 use runtime_windows::{
-    allocate_live_endpoints, collect_probe_snapshot, pipe_name_for_install, write_endpoints_atomic,
-    ExclusiveInstallLock, LockError, PipeError, PipeServer, PipeSession,
+    allocate_live_endpoints, collect_probe_snapshot, install_shutdown_handler,
+    is_shutdown_requested, pipe_name_for_install, write_endpoints_atomic, ExclusiveInstallLock,
+    LockError, PipeError, PipeServer, PipeSession,
 };
 use thiserror::Error;
 
 /// Canonical lock filename stored inside `data_dir`.
 pub const LOCK_FILENAME: &str = "runtime.lock";
+
+/// Poll timeout used inside the accept loop so OS shutdown signals exit promptly.
+const ACCEPT_POLL_TIMEOUT_MS: u32 = 250;
 
 /// Errors emitted while starting or running the supervisor service.
 #[derive(Debug, Error)]
@@ -30,8 +36,36 @@ pub enum SupervisorError {
     Lock(#[from] LockError),
     #[error("pipe error: {0}")]
     Pipe(#[from] PipeError),
+    #[error("manifest error: {0}")]
+    Manifest(#[from] ManifestError),
+    #[error("shutdown plan error: {0}")]
+    ShutdownPlan(#[from] ShutdownPlanError),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// Parses and validates a Trusted VM service manifest JSON file.
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] if the file cannot be read or fails validation.
+pub fn validate_manifest_file(path: &Path) -> Result<ManifestSummary, SupervisorError> {
+    let raw = std::fs::read_to_string(path)?;
+    let manifest = parse_manifest(&raw)?;
+    Ok(validate_manifest(&manifest)?)
+}
+
+/// Parses a Trusted VM service manifest JSON file and computes its ordered
+/// 5-phase `<= 30_000 ms` drain plan.
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] if the file cannot be read, fails manifest
+/// validation, or exceeds shutdown budgets.
+pub fn plan_drain_file(path: &Path) -> Result<DrainPlan, SupervisorError> {
+    let raw = std::fs::read_to_string(path)?;
+    let manifest = parse_manifest(&raw)?;
+    Ok(plan_ordered_drain(&manifest)?)
 }
 
 /// Configuration for [`SupervisorService`].
@@ -133,8 +167,14 @@ impl SupervisorService {
     ///
     /// Returns [`SupervisorError`] only on fatal listener errors.
     pub fn serve_until_stop(&mut self) -> Result<(), SupervisorError> {
+        let _ = install_shutdown_handler();
         loop {
-            let Some((mut session, _identity)) = self.pipe.accept_verified(None)? else {
+            if is_shutdown_requested() {
+                return Ok(());
+            }
+            let Some((mut session, _identity)) =
+                self.pipe.accept_verified(Some(ACCEPT_POLL_TIMEOUT_MS))?
+            else {
                 continue;
             };
             if handle_session(
