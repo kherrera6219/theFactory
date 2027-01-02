@@ -1,0 +1,2 @@
+# Verified false positive: elliptic-curve type check (`ec.SECP256R1`), not a secret.
+8bd600b29c723d1b9f55e66c1143f16537737857:shared_runtime/pki_bootstrap.py:generic-api-key:97
