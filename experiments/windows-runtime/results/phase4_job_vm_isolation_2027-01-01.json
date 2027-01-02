@@ -11,14 +11,16 @@
   "base_image_sha256_after": "6738d297949813ca7e3b9613b98115517c5c0122ca697457c69c5a6f13c53348",
   "base_image_unmodified": true,
   "guest_exit_code": 0,
-  "isolation_run_ms": 1912.139,
+  "isolation_run_ms": 1674.056,
   "checks": {
     "ro_root_blocks_writes": true,
     "tmp_writable_and_exec": true,
     "zero_host_drives_or_secrets": true,
     "outbound_egress_blocked": true,
-    "posix_rlimits_enforced": true,
-    "output_cap_4mib_truncated": true,
+    "guest_self_rlimits_verified": true,
+    "launcher_enforced_rlimits_verified": false,
+    "output_cap_disk_capture_4mib_truncated": true,
+    "qcow2_overlay_used": true,
     "overlay_disposed_and_orphan_reaped": true
   },
   "guest_report": {
@@ -52,6 +54,8 @@
         67108864
       ],
       "fsize_exceed_blocked": true,
+      "launcher_enforced_rlimits": false,
+      "mode": "guest_self_setrlimit",
       "nofile": [
         1024,
         2048
@@ -72,16 +76,20 @@
       "exec_stdout": "TMP_EXEC_OK",
       "passed": true,
       "tmp_bytes": 67108864,
+      "tmp_cap_bytes": 67108864,
+      "tmp_size_within_cap": true,
       "writable": true
     }
   },
   "output_cap_check": {
+    "capture_mode": "guest_virtio_disk_capture_4mib_truncation",
+    "live_pipe_streaming_verified": false,
     "raw_bytes_seen": 4259840,
     "bounded_length": 4194304,
     "max_output_bytes": 4194304,
     "truncated": true,
     "marker_present": true,
-    "duration_ms": 1582.314,
+    "duration_ms": 1750.822,
     "passed": true
   },
   "disposal": {

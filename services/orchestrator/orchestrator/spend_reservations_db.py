@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from . import storage_core
 from .storage_core import _to_iso, db_connect, get_connection
 
 _USD_QUANT = Decimal("0.00000001")
+_MAX_USD = Decimal("9999.99999999")
 _ORIG_DB_CONNECT = db_connect
 _VALID_FINAL_STATES = frozenset({"settled", "released"})
 _MAX_AMBIGUITY_REASON_LEN = 1000
@@ -64,12 +65,22 @@ def _to_usd(
     *,
     rounding: str = ROUND_HALF_UP,
 ) -> Decimal:
-    dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a valid decimal, not bool")
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be a valid decimal") from exc
     if not dec.is_finite():
         raise ValueError(f"{field_name} must be finite")
     if dec < 0:
         raise ValueError(f"{field_name} must be non-negative")
-    return dec.quantize(_USD_QUANT, rounding=rounding)
+    if dec > _MAX_USD:
+        raise ValueError(f"{field_name} exceeds maximum {_MAX_USD}")
+    quantized = dec.quantize(_USD_QUANT, rounding=rounding)
+    if quantized > _MAX_USD:
+        raise ValueError(f"{field_name} exceeds maximum {_MAX_USD}")
+    return quantized
 
 
 def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -92,7 +103,7 @@ def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
 def _check_existing_reservation(cur: Any, mission_id: str, request_id: str) -> tuple[bool, str] | None:
     cur.execute(
         """
-        SELECT state
+        SELECT state, (lease_expires_at > NOW()) AS lease_active
         FROM llm_spend_reservations
         WHERE mission_id = %s AND request_id = %s
         """,
@@ -103,6 +114,9 @@ def _check_existing_reservation(cur: Any, mission_id: str, request_id: str) -> t
         return None
     existing_state = str(row[0])
     if existing_state == "reserved":
+        lease_active = len(row) >= 2 and row[1] is True
+        if not lease_active:
+            return False, "reservation_expired"
         return True, "already_reserved"
     return False, f"duplicate_{existing_state}"
 

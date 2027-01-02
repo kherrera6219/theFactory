@@ -28,7 +28,7 @@ pub fn redact_text(input: &str) -> String {
     let slack_p = ["xox", "p-"].concat();
     let slack_a = ["xox", "a-"].concat();
     let slack_r = ["xox", "r-"].concat();
-    let slack_s = ["xox", "s_"].concat();
+    let slack_s = ["xox", "s-"].concat();
     for (prefix, min_len) in [
         ("sk-", 16usize),
         ("ghp_", 16),
@@ -254,16 +254,7 @@ fn redact_windows_user_paths(input: &str) -> String {
         if let Some((sep, prefix_len)) = sep_opt {
             let drive = slice.get(..1).unwrap_or("C");
             let after = slice.get(prefix_len..).unwrap_or("");
-            let name_len = after
-                .chars()
-                .take_while(|c| {
-                    !matches!(
-                        c,
-                        '\\' | '/' | ' ' | '\t' | '\r' | '\n' | '"' | '\'' | ';' | ',' | ')'
-                    )
-                })
-                .map(char::len_utf8)
-                .sum::<usize>();
+            let name_len = user_segment_len(after);
             if name_len > 0 {
                 out.push_str(drive);
                 out.push(':');
@@ -285,10 +276,55 @@ fn redact_windows_user_paths(input: &str) -> String {
     out
 }
 
+fn user_segment_len(after: &str) -> usize {
+    const MAX_SPACED_USER_LEN: usize = 64;
+    let mut first_token_end = 0usize;
+    let mut saw_space = false;
+    let mut delim_end = None;
+
+    for (pos, ch) in after.char_indices() {
+        if matches!(ch, '\\' | '/') {
+            if saw_space && pos <= MAX_SPACED_USER_LEN {
+                delim_end = Some(pos);
+            }
+            break;
+        }
+        if matches!(
+            ch,
+            '\t' | '\r' | '\n' | '"' | '\'' | ';' | ',' | ')' | ':' | '?' | '*' | '<' | '>' | '|'
+        ) {
+            break;
+        }
+        if ch == ' ' {
+            if !saw_space {
+                first_token_end = pos;
+                saw_space = true;
+            }
+            if pos >= MAX_SPACED_USER_LEN {
+                break;
+            }
+            continue;
+        }
+        if !saw_space {
+            first_token_end = pos + ch.len_utf8();
+        }
+    }
+
+    if let Some(full_len) = delim_end {
+        let candidate = after.get(..full_len).unwrap_or("");
+        if !candidate.contains(". ") {
+            return full_len;
+        }
+    }
+    first_token_end
+}
+
 fn redact_urls(input: &str) -> String {
     const SCHEMES: &[&str] = &[
         "https://",
         "http://",
+        "wss://",
+        "ws://",
         "postgresql://",
         "postgres://",
         "rediss://",
@@ -435,7 +471,7 @@ mod tests {
         let slack_user = format!("{}-1234567890-abcdef", ["xox", "p"].concat());
         let slack_app = format!("{}-1234567890-abcdef", ["xox", "a"].concat());
         let slack_ref = format!("{}-1234567890-abcdef", ["xox", "r"].concat());
-        let slack_sess = format!("{}_1234567890-abcdef", ["xox", "s"].concat());
+        let slack_sess = format!("{}-1234567890-abcdef", ["xox", "s"].concat());
         let gh_oauth = format!("{}_1234567890abcdefghijklmnop", ["gh", "o"].concat());
         let gh_user = format!("{}_1234567890abcdefghijklmnop", ["gh", "u"].concat());
         let gh_server = format!("{}_1234567890abcdefghijklmnop", ["gh", "s"].concat());
@@ -458,9 +494,12 @@ mod tests {
              sid=S-1-5-21-3623811015-3361044348-30300820-1013 \
              entra=S-1-12-1-123456789-987654321-111111111-222222222 \
              home=C:\\Users\\alice\\AppData\\Local\\theFactory \
+             spaced_home=C:\\Users\\Jane Doe\\Documents\\secret.txt \
+             prose_home=C:\\Users\\carol while running \
              json_home=\"C:\\\\Users\\\\bob\\\\secret.json\" \
              mail=alice.smith@example.com \
              url=https://user:pass123@api.example.com/v1/items?token=supersecret&foo=bar \
+             ws=wss://wsuser:wspass@stream.example.com/live?token=wssecret \
              pg=postgres://admin:pgsecret@127.0.0.1:5432/factory?sslmode=disable \
              redis=redis://default:rdsecret@127.0.0.1:6379/0 \
              -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----"
@@ -487,9 +526,14 @@ mod tests {
             "3623811015-3361044348-30300820-1013",
             "123456789-987654321-111111111-222222222",
             r"Users\alice",
+            r"Users\Jane",
+            "Doe",
+            r"Users\carol",
             r"Users\\bob",
             "alice.smith@example.com",
             "pass123",
+            "wspass",
+            "wssecret",
             "pgsecret",
             "rdsecret",
             "token=supersecret",
@@ -501,10 +545,13 @@ mod tests {
             );
         }
         assert!(scrubbed.contains("https://[REDACTED]@api.example.com/v1/items?[REDACTED]"));
+        assert!(scrubbed.contains("wss://[REDACTED]@stream.example.com/live?[REDACTED]"));
         assert!(scrubbed.contains("postgres://[REDACTED]@127.0.0.1:5432/factory?[REDACTED]"));
         assert!(scrubbed.contains("redis://[REDACTED]@127.0.0.1:6379/0"));
         assert!(scrubbed.contains("Basic [REDACTED]"));
         assert!(scrubbed.contains(r"C:\Users\[REDACTED]"));
+        assert!(scrubbed.contains(r"C:\Users\[REDACTED]\Documents\secret.txt"));
+        assert!(scrubbed.contains(r"prose_home=C:\Users\[REDACTED] while running"));
         assert!(scrubbed.contains(r"C:\\Users\\[REDACTED]"));
         assert!(scrubbed.contains("[REDACTED_SID]"));
         assert!(scrubbed.contains("[REDACTED_PEM]"));

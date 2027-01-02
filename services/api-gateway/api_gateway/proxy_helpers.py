@@ -458,25 +458,29 @@ def is_internal_object_store_url(location: str) -> bool:
     if enabled_raw in {"0", "false", "no", "off"}:
         return False
 
-    parsed = urlparse(location)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return False
-    target_host = parsed.hostname.lower()
     try:
+        parsed = urlparse(location)
         parsed_port = parsed.port
     except ValueError:
         return False
-    target_port = parsed_port or (443 if parsed.scheme == "https" else 80)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    target_host = parsed.hostname.lower()
+    target_port = parsed_port if parsed_port is not None else (
+        443 if parsed.scheme == "https" else 80
+    )
 
     configured = (os.getenv("OBJECT_STORAGE_ENDPOINT") or "").strip()
     if configured:
-        cfg_parsed = urlparse(configured)
-        cfg_host = (cfg_parsed.hostname or "").lower()
         try:
+            cfg_parsed = urlparse(configured)
             cfg_explicit_port = cfg_parsed.port
         except ValueError:
             return False
-        cfg_port = cfg_explicit_port or (443 if cfg_parsed.scheme == "https" else 80)
+        cfg_host = (cfg_parsed.hostname or "").lower()
+        cfg_port = cfg_explicit_port if cfg_explicit_port is not None else (
+            443 if cfg_parsed.scheme == "https" else 80
+        )
         if cfg_host and target_host == cfg_host and target_port == cfg_port:
             return True
 

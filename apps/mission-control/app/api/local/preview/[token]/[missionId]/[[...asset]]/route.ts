@@ -5,8 +5,8 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 
 import {
-  hostnameOf,
   parseAllowedHosts,
+  parseSafeHostUrl,
 } from "../../../../../../lib/server/request-origin-guard";
 import {
   BRIDGE_NONCE_RE,
@@ -136,13 +136,13 @@ function resolveInspectorTargetOrigin(request: NextRequest): string | null {
     return null;
   }
   const allowedHosts = parseAllowedHosts(process.env.MISSION_CONTROL_ALLOWED_HOSTS);
-  const urlHostname = hostnameOf(parsed.host);
+  const urlHostname = parsed.hostname;
   const urlHostIsLoopback = LOOPBACK_HOSTNAMES.has(urlHostname);
   if (!urlHostIsLoopback && !allowedHosts.has(urlHostname)) {
     return null;
   }
 
-  const hostHeader = request.headers.get("host")?.trim().toLowerCase();
+  const hostHeader = request.headers.get("host");
   if (!hostHeader) {
     try {
       return validatePreviewTargetOrigin(parsed.origin);
@@ -151,24 +151,21 @@ function resolveInspectorTargetOrigin(request: NextRequest): string | null {
     }
   }
 
-  const headerHostname = hostnameOf(hostHeader);
-  const headerIsLoopback = LOOPBACK_HOSTNAMES.has(headerHostname);
-  if (!headerIsLoopback && !allowedHosts.has(headerHostname)) {
+  const candidate = parseSafeHostUrl(hostHeader, parsed.protocol);
+  if (!candidate) {
     return null;
   }
-
-  let candidate: URL;
-  try {
-    candidate = new URL(`${parsed.protocol}//${hostHeader}`);
-  } catch {
+  const headerIsLoopback = LOOPBACK_HOSTNAMES.has(candidate.hostname);
+  if (!headerIsLoopback && !allowedHosts.has(candidate.hostname)) {
     return null;
   }
   if (candidate.port !== parsed.port) {
     return null;
   }
   // Allow loopback aliases (Next.js NextRequest normalizes 127.0.0.1 to localhost),
-  // but require exact host match for non-loopback allow-listed hosts.
-  if (!(urlHostIsLoopback && headerIsLoopback) && hostHeader !== parsed.host.toLowerCase()) {
+  // but require exact parsed host match for non-loopback allow-listed hosts
+  // (candidate.host normalizes explicit default ports :80/:443).
+  if (!(urlHostIsLoopback && headerIsLoopback) && candidate.host !== parsed.host.toLowerCase()) {
     return null;
   }
   try {

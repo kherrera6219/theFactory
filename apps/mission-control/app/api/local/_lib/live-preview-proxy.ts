@@ -14,6 +14,8 @@ export const LIVE_PREVIEW_TOKEN_HEADER = "x-live-preview-token";
 export const LIVE_PREVIEW_MIN_PORT = 1024;
 export const LIVE_PREVIEW_MAX_PORT = 65535;
 export const LIVE_PREVIEW_UPSTREAM_TIMEOUT_MS = 30_000;
+export const LIVE_PREVIEW_MAX_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_UPGRADE_RESPONSE_HEADER_BYTES = 16 * 1024;
 
 const ALLOWED_UPSTREAM_HOSTS = new Set(["127.0.0.1", "::1"]);
 
@@ -23,6 +25,23 @@ const STRIPPED_SENSITIVE_HEADERS = new Set([
   "cookie",
   "proxy-authorization",
   LIVE_PREVIEW_TOKEN_HEADER,
+]);
+
+const STRIPPED_RESPONSE_HEADERS = new Set([
+  "x-frame-options",
+  "content-security-policy",
+  "content-security-policy-report-only",
+  "x-content-type-options",
+  "referrer-policy",
+  "cache-control",
+  "set-cookie",
+  "clear-site-data",
+]);
+
+const STRIPPED_UPGRADE_RESPONSE_HEADERS = new Set([
+  "set-cookie",
+  "clear-site-data",
+  "content-security-policy-report-only",
 ]);
 
 const HOP_BY_HOP_HEADERS = new Set([
@@ -40,7 +59,7 @@ const HOP_BY_HOP_HEADERS = new Set([
 export type LivePreviewTeardownReason = "stopped" | "expired" | "error";
 
 export type LivePreviewProxyOptions = {
-  /** Upstream loopback host (strictly "127.0.0.1" or "::1"). Defaults to "127.0.0.1". */
+  /** Upstream loopback host (strictly "127.0.0.1", "::1", or "[::1]"). Defaults to "127.0.0.1". */
   upstreamHost?: string;
   /** Upstream loopback / vsock-tunnel port (1024..=65535). */
   upstreamPort: number;
@@ -50,6 +69,8 @@ export type LivePreviewProxyOptions = {
   token?: string;
   /** Session lifetime in ms (1..=15*60*1000, default 15 min). */
   ttlMs?: number;
+  /** Maximum HTTP request/response body size in bytes (default 16 MiB). */
+  maxBodyBytes?: number;
   /** Hard Job VM teardown callback, invoked at most once on stop/expiry/error. */
   onTeardown?: (reason: LivePreviewTeardownReason) => void | Promise<void>;
 };
@@ -70,7 +91,10 @@ export type LivePreviewProxyHandle = {
 };
 
 function normalizeUpstreamHost(rawHost: string | undefined): string {
-  const host = (rawHost ?? "127.0.0.1").trim().toLowerCase();
+  let host = (rawHost ?? "127.0.0.1").trim().toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) {
+    host = host.slice(1, -1);
+  }
   if (!ALLOWED_UPSTREAM_HOSTS.has(host)) {
     throw new Error("Live preview upstream host must be loopback (127.0.0.1 or ::1).");
   }
@@ -116,13 +140,25 @@ function validateOrCreateToken(rawToken: string | undefined): string {
   return rawToken;
 }
 
+function validateMaxBodyBytes(rawMaxBytes: number | undefined): number {
+  const maxBodyBytes = rawMaxBytes ?? LIVE_PREVIEW_MAX_BODY_BYTES;
+  if (
+    typeof maxBodyBytes !== "number" ||
+    !Number.isSafeInteger(maxBodyBytes) ||
+    maxBodyBytes <= 0
+  ) {
+    throw new Error("Live preview maxBodyBytes must be a positive safe integer.");
+  }
+  return maxBodyBytes;
+}
+
 function formatHostHeader(host: string, port: number): string {
   return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
 export function timingSafeTokenEqual(candidate: string, expectedToken: string): boolean {
-  const cleanCandidate = candidate.trim().toLowerCase();
-  const cleanExpected = expectedToken.trim().toLowerCase();
+  const cleanCandidate = candidate.trim();
+  const cleanExpected = expectedToken.trim();
   if (!LIVE_PREVIEW_TOKEN_RE.test(cleanCandidate) || !LIVE_PREVIEW_TOKEN_RE.test(cleanExpected)) {
     return false;
   }
@@ -134,24 +170,88 @@ export function timingSafeTokenEqual(candidate: string, expectedToken: string): 
   return crypto.timingSafeEqual(candidateBuf, expectedBuf);
 }
 
+function hasUnsafePathChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f || code === 0x5c) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasDotSegment(pathname: string): boolean {
+  const segments = pathname.split("/");
+  for (const seg of segments) {
+    if (!seg) continue;
+    if (seg === ".." || seg.toLowerCase() === "%2e%2e") {
+      return true;
+    }
+    if (seg.includes("%")) {
+      try {
+        const decoded = decodeURIComponent(seg);
+        if (
+          decoded === ".." ||
+          decoded.toLowerCase() === "%2e%2e" ||
+          decoded.includes("/") ||
+          decoded.includes("\\") ||
+          decoded.includes("\0")
+        ) {
+          return true;
+        }
+        if (decoded.includes("%")) {
+          const twice = decodeURIComponent(decoded);
+          if (twice === ".." || twice.includes("/") || twice.includes("\\") || twice.includes("\0")) {
+            return true;
+          }
+        }
+      } catch {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function collectConnectionTokens(headers: http.IncomingHttpHeaders): Set<string> {
+  const tokens = new Set<string>();
+  const raw = headers.connection;
+  if (!raw) return tokens;
+  const values = Array.isArray(raw) ? raw : [raw];
+  for (const val of values) {
+    for (const part of val.split(",")) {
+      const token = part.trim().toLowerCase();
+      if (token) tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
 function extractRequestTokenAndPath(
   rawUrl: string,
   headers: http.IncomingHttpHeaders,
   expectedToken: string,
 ): { authorized: boolean; upstreamPath: string; unsafePath: boolean } {
-  if (!rawUrl || rawUrl.includes("\r") || rawUrl.includes("\n") || rawUrl.includes("\0")) {
+  if (!rawUrl || hasUnsafePathChars(rawUrl)) {
     return { authorized: false, upstreamPath: "/", unsafePath: true };
   }
   const qIdx = rawUrl.indexOf("?");
   const pathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
   const search = qIdx === -1 ? "" : rawUrl.slice(qIdx);
 
+  if (pathname.startsWith("//")) {
+    return { authorized: false, upstreamPath: "/", unsafePath: true };
+  }
+
   if (pathname.startsWith("/")) {
     const rest = pathname.slice(1);
     const slashIdx = rest.indexOf("/");
     const firstSegment = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
-    if (LIVE_PREVIEW_TOKEN_RE.test(firstSegment.toLowerCase())) {
+    if (LIVE_PREVIEW_TOKEN_RE.test(firstSegment)) {
       const strippedPath = slashIdx === -1 ? "/" : rest.slice(slashIdx) || "/";
+      if (strippedPath.startsWith("//") || hasDotSegment(strippedPath)) {
+        return { authorized: false, upstreamPath: "/", unsafePath: true };
+      }
       return {
         authorized: timingSafeTokenEqual(firstSegment, expectedToken),
         upstreamPath: `${strippedPath}${search}`,
@@ -163,9 +263,12 @@ function extractRequestTokenAndPath(
   const headerValue = headers[LIVE_PREVIEW_TOKEN_HEADER];
   const headerToken = Array.isArray(headerValue) ? headerValue[0] : headerValue;
   if (typeof headerToken === "string" && headerToken.length > 0) {
+    if (!rawUrl.startsWith("/") || rawUrl.startsWith("//") || hasDotSegment(pathname)) {
+      return { authorized: false, upstreamPath: "/", unsafePath: true };
+    }
     return {
       authorized: timingSafeTokenEqual(headerToken, expectedToken),
-      upstreamPath: rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`,
+      upstreamPath: rawUrl,
       unsafePath: false,
     };
   }
@@ -196,6 +299,7 @@ function sendJsonError(
   status: number,
   message: string,
   securityHeaders: Record<string, string>,
+  closeConnection = false,
 ): void {
   if (res.headersSent || res.writableEnded) {
     return;
@@ -203,10 +307,19 @@ function sendJsonError(
   const body = JSON.stringify({ error: message });
   res.writeHead(status, {
     ...securityHeaders,
+    ...(closeConnection ? { Connection: "close" } : {}),
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": String(Buffer.byteLength(body)),
   });
   res.end(body);
+}
+
+function parseContentLength(raw: string | string[] | undefined): number | null {
+  if (raw === undefined) return null;
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof val !== "string" || !/^\d+$/.test(val.trim())) return null;
+  const parsed = Number(val.trim());
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 function buildSanitizedHttpHeaders(
@@ -214,11 +327,17 @@ function buildSanitizedHttpHeaders(
   upstreamHost: string,
   upstreamPort: number,
 ): http.OutgoingHttpHeaders {
+  const dynamicHopByHop = collectConnectionTokens(incoming);
   const out: http.OutgoingHttpHeaders = {};
   for (const [rawKey, value] of Object.entries(incoming)) {
     if (value === undefined) continue;
     const key = rawKey.toLowerCase();
-    if (STRIPPED_SENSITIVE_HEADERS.has(key) || HOP_BY_HOP_HEADERS.has(key) || key === "host") {
+    if (
+      STRIPPED_SENSITIVE_HEADERS.has(key) ||
+      HOP_BY_HOP_HEADERS.has(key) ||
+      dynamicHopByHop.has(key) ||
+      key === "host"
+    ) {
       continue;
     }
     out[key] = value;
@@ -252,12 +371,24 @@ function buildRawUpgradeRequest(
   if (hasUnsafeHeaderChars(upstreamPath)) {
     return null;
   }
-  const lines: string[] = [`GET ${upstreamPath} HTTP/1.1`];
-  lines.push(`Host: ${formatHostHeader(upstreamHost, upstreamPort)}`);
+  const dynamicHopByHop = collectConnectionTokens(req.headers);
+  const lines: string[] = [
+    `GET ${upstreamPath} HTTP/1.1`,
+    `Host: ${formatHostHeader(upstreamHost, upstreamPort)}`,
+    "Connection: Upgrade",
+    "Upgrade: websocket",
+  ];
   for (const [rawKey, rawValue] of Object.entries(req.headers)) {
     if (rawValue === undefined) continue;
     const key = rawKey.toLowerCase();
-    if (STRIPPED_SENSITIVE_HEADERS.has(key) || key === "host" || key === "proxy-connection") {
+    if (
+      STRIPPED_SENSITIVE_HEADERS.has(key) ||
+      HOP_BY_HOP_HEADERS.has(key) ||
+      dynamicHopByHop.has(key) ||
+      key === "host" ||
+      key === "content-length" ||
+      key === "transfer-encoding"
+    ) {
       continue;
     }
     if (hasUnsafeHeaderChars(rawKey)) {
@@ -275,6 +406,23 @@ function buildRawUpgradeRequest(
   return lines.join("\r\n");
 }
 
+function sanitizeUpgradeResponseHeaders(headerBlock: string): string {
+  const lines = headerBlock.split("\r\n");
+  if (lines.length === 0) return "";
+  const sanitized: string[] = [lines[0]!];
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const colonIdx = line.indexOf(":");
+    if (colonIdx === -1) continue;
+    const key = line.slice(0, colonIdx).trim().toLowerCase();
+    if (STRIPPED_UPGRADE_RESPONSE_HEADERS.has(key)) {
+      continue;
+    }
+    sanitized.push(line);
+  }
+  return `${sanitized.join("\r\n")}\r\n\r\n`;
+}
+
 export async function createLivePreviewProxy(
   options: LivePreviewProxyOptions,
 ): Promise<LivePreviewProxyHandle> {
@@ -283,6 +431,7 @@ export async function createLivePreviewProxy(
   const allowedHostOrigin = validatePreviewTargetOrigin(options.allowedHostOrigin);
   const token = validateOrCreateToken(options.token);
   const ttlMs = validateTtlMs(options.ttlMs);
+  const maxBodyBytes = validateMaxBodyBytes(options.maxBodyBytes);
   const createdAt = Date.now();
   const expiresAt = createdAt + ttlMs;
 
@@ -332,6 +481,14 @@ export async function createLivePreviewProxy(
       return;
     }
 
+    const reqContentLength = parseContentLength(req.headers["content-length"]);
+    if (reqContentLength !== null && reqContentLength > maxBodyBytes) {
+      sendJsonError(res, 413, "Live preview request body too large.", securityHeaders, true);
+      return;
+    }
+
+    let upstreamTimedOut = false;
+    let resRejectedForSize = false;
     const upstreamReq = http.request(
       {
         hostname: upstreamHost,
@@ -341,17 +498,24 @@ export async function createLivePreviewProxy(
         headers: buildSanitizedHttpHeaders(req.headers, upstreamHost, upstreamPort),
       },
       (proxyRes) => {
+        const resContentLength = parseContentLength(proxyRes.headers["content-length"]);
+        if (resContentLength !== null && resContentLength > maxBodyBytes) {
+          resRejectedForSize = true;
+          sendJsonError(res, 502, "Live preview response body too large.", securityHeaders);
+          proxyRes.destroy();
+          upstreamReq.destroy();
+          return;
+        }
+
+        const dynamicResHopByHop = collectConnectionTokens(proxyRes.headers);
         const resHeaders: http.OutgoingHttpHeaders = {};
         for (const [rawKey, value] of Object.entries(proxyRes.headers)) {
           if (value === undefined) continue;
           const key = rawKey.toLowerCase();
           if (
             HOP_BY_HOP_HEADERS.has(key) ||
-            key === "x-frame-options" ||
-            key === "content-security-policy" ||
-            key === "x-content-type-options" ||
-            key === "referrer-policy" ||
-            key === "cache-control"
+            dynamicResHopByHop.has(key) ||
+            STRIPPED_RESPONSE_HEADERS.has(key)
           ) {
             continue;
           }
@@ -359,7 +523,38 @@ export async function createLivePreviewProxy(
         }
         Object.assign(resHeaders, securityHeaders);
         res.writeHead(proxyRes.statusCode ?? 502, resHeaders);
-        proxyRes.pipe(res);
+
+        let resBytes = 0;
+        let resAborted = false;
+        proxyRes.on("error", () => {
+          if (resRejectedForSize || res.writableEnded) return;
+          if (!res.headersSent) {
+            sendJsonError(res, 502, "Live preview upstream unavailable.", securityHeaders);
+          } else {
+            res.destroy();
+          }
+        });
+        proxyRes.on("data", (chunk: Buffer) => {
+          if (resAborted || res.destroyed || res.writableEnded) return;
+          resBytes += chunk.length;
+          if (resBytes > maxBodyBytes) {
+            resAborted = true;
+            proxyRes.destroy();
+            res.destroy();
+            return;
+          }
+          if (!res.write(chunk)) {
+            proxyRes.pause();
+            res.once("drain", () => {
+              if (!resAborted && !proxyRes.destroyed) proxyRes.resume();
+            });
+          }
+        });
+        proxyRes.on("end", () => {
+          if (!resAborted && !res.writableEnded) {
+            res.end();
+          }
+        });
       },
     );
 
@@ -368,12 +563,25 @@ export async function createLivePreviewProxy(
       activeUpstreamRequests.delete(upstreamReq);
     });
     upstreamReq.setTimeout(LIVE_PREVIEW_UPSTREAM_TIMEOUT_MS, () => {
+      upstreamTimedOut = true;
       upstreamReq.destroy();
     });
     upstreamReq.on("error", () => {
+      if (resRejectedForSize || res.writableEnded) return;
       if (!res.headersSent) {
-        sendJsonError(res, 502, "Live preview upstream unavailable.", securityHeaders);
+        if (upstreamTimedOut) {
+          sendJsonError(res, 504, "Live preview upstream timed out.", securityHeaders);
+        } else {
+          sendJsonError(res, 502, "Live preview upstream unavailable.", securityHeaders);
+        }
       } else {
+        res.destroy();
+      }
+    });
+
+    req.on("error", () => {
+      upstreamReq.destroy();
+      if (!res.headersSent) {
         res.destroy();
       }
     });
@@ -384,7 +592,34 @@ export async function createLivePreviewProxy(
       }
     });
 
-    req.pipe(upstreamReq);
+    let reqBytes = 0;
+    let reqAborted = false;
+    req.on("data", (chunk: Buffer) => {
+      if (reqAborted || upstreamReq.destroyed) return;
+      reqBytes += chunk.length;
+      if (reqBytes > maxBodyBytes) {
+        reqAborted = true;
+        upstreamReq.destroy();
+        if (!res.headersSent) {
+          sendJsonError(res, 413, "Live preview request body too large.", securityHeaders, true);
+        } else {
+          res.destroy();
+        }
+        req.destroy();
+        return;
+      }
+      if (!upstreamReq.write(chunk)) {
+        req.pause();
+        upstreamReq.once("drain", () => {
+          if (!reqAborted && !req.destroyed) req.resume();
+        });
+      }
+    });
+    req.on("end", () => {
+      if (!reqAborted && !upstreamReq.destroyed) {
+        upstreamReq.end();
+      }
+    });
   });
 
   server.on("connection", (socket) => {
@@ -415,8 +650,37 @@ export async function createLivePreviewProxy(
       return;
     }
 
+    const upgradeHeader = req.headers.upgrade;
+    const connectionTokens = collectConnectionTokens(req.headers);
+    if (
+      typeof upgradeHeader !== "string" ||
+      upgradeHeader.toLowerCase() !== "websocket" ||
+      !connectionTokens.has("upgrade")
+    ) {
+      writeRawHttpError(socket, 400, "Bad Request");
+      return;
+    }
+
+    if (
+      req.headers["content-length"] !== undefined ||
+      req.headers["transfer-encoding"] !== undefined
+    ) {
+      writeRawHttpError(socket, 400, "Bad Request");
+      return;
+    }
+
+    // Trust model for sandboxed preview WebSockets:
+    // Sandboxed iframes (CSP `sandbox allow-scripts ...` without `allow-same-origin`)
+    // always emit an opaque `Origin: null`. We accept `origin === "null"` strictly
+    // when paired with the valid 256-bit session token verified below (which serves as
+    // the capability bearer). Any foreign explicit origin (e.g. `https://evil.example`)
+    // or missing Origin header is always rejected with 403.
+    const proxyOrigin = `http://${LIVE_PREVIEW_BIND_HOST}:${boundPort}`;
     const origin = req.headers.origin;
-    if (typeof origin !== "string" || origin !== allowedHostOrigin) {
+    if (
+      typeof origin !== "string" ||
+      (origin !== allowedHostOrigin && origin !== proxyOrigin && origin !== "null")
+    ) {
       writeRawHttpError(socket, 403, "Forbidden");
       return;
     }
@@ -445,11 +709,79 @@ export async function createLivePreviewProxy(
     upstreamSockets.add(upstream);
 
     let connected = false;
+    let handshakeComplete = false;
+    let responseHeaderChunks: Buffer[] = [];
+    let responseHeaderBytes = 0;
+
     const cleanupPair = () => {
       upstreamSockets.delete(upstream);
       if (!upstream.destroyed) upstream.destroy();
       if (!socket.destroyed) socket.destroy();
     };
+
+    const onHandshakeData = (chunk: Buffer) => {
+      if (handshakeComplete) return;
+      responseHeaderChunks.push(chunk);
+      responseHeaderBytes += chunk.length;
+
+      const combined =
+        responseHeaderChunks.length === 1
+          ? responseHeaderChunks[0]!
+          : Buffer.concat(responseHeaderChunks);
+      const headerEnd = combined.indexOf("\r\n\r\n");
+      if (headerEnd === -1) {
+        if (responseHeaderBytes > MAX_UPGRADE_RESPONSE_HEADER_BYTES) {
+          upstream.removeListener("data", onHandshakeData);
+          responseHeaderChunks = [];
+          upstreamSockets.delete(upstream);
+          upstream.destroy();
+          writeRawHttpError(socket, 502, "Bad Gateway");
+        }
+        return;
+      }
+
+      upstream.removeListener("data", onHandshakeData);
+      responseHeaderChunks = [];
+
+      const headerBlock = combined.subarray(0, headerEnd).toString("latin1");
+      const firstCrLf = headerBlock.indexOf("\r\n");
+      const statusLine = firstCrLf === -1 ? headerBlock : headerBlock.slice(0, firstCrLf);
+
+      if (!/^HTTP\/1\.[01] 101(?:\s|$)/i.test(statusLine)) {
+        upstreamSockets.delete(upstream);
+        upstream.destroy();
+        writeRawHttpError(socket, 502, "Bad Gateway");
+        return;
+      }
+
+      if (stopped || Date.now() >= expiresAt || socket.destroyed) {
+        cleanupPair();
+        return;
+      }
+
+      handshakeComplete = true;
+      const sanitizedHeaders = sanitizeUpgradeResponseHeaders(headerBlock);
+      socket.write(sanitizedHeaders, "latin1");
+      const excess = combined.subarray(headerEnd + 4);
+      if (excess.length > 0 && !socket.destroyed) {
+        socket.write(excess);
+      }
+      if (head && head.length > 0 && !upstream.destroyed) {
+        upstream.write(head);
+      }
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    };
+
+    upstream.setTimeout(LIVE_PREVIEW_UPSTREAM_TIMEOUT_MS, () => {
+      upstreamSockets.delete(upstream);
+      upstream.destroy();
+      if (!handshakeComplete) {
+        writeRawHttpError(socket, 504, "Gateway Timeout");
+      } else if (!socket.destroyed) {
+        socket.destroy();
+      }
+    });
 
     upstream.once("connect", () => {
       if (stopped || Date.now() >= expiresAt) {
@@ -457,17 +789,13 @@ export async function createLivePreviewProxy(
         return;
       }
       connected = true;
+      upstream.on("data", onHandshakeData);
       upstream.write(upgradeRequest);
-      if (head && head.length > 0) {
-        upstream.write(head);
-      }
-      upstream.pipe(socket);
-      socket.pipe(upstream);
     });
 
     upstream.on("error", () => {
       upstreamSockets.delete(upstream);
-      if (!connected) {
+      if (!connected || !handshakeComplete) {
         writeRawHttpError(socket, 502, "Bad Gateway");
       } else if (!socket.destroyed) {
         socket.destroy();
@@ -476,7 +804,11 @@ export async function createLivePreviewProxy(
 
     upstream.once("close", () => {
       upstreamSockets.delete(upstream);
-      if (!socket.destroyed) socket.destroy();
+      if (!handshakeComplete && !socket.destroyed) {
+        writeRawHttpError(socket, 502, "Bad Gateway");
+      } else if (!socket.destroyed) {
+        socket.destroy();
+      }
     });
 
     socket.once("close", () => {

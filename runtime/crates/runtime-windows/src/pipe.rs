@@ -35,8 +35,9 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
-    WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
+    CreateEventW, GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken, OpenThread,
+    QueryFullProcessImageNameW, WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
+    THREAD_TERMINATE,
 };
 use windows_sys::Win32::System::IO::{
     CancelIoEx, CancelSynchronousIo, GetOverlappedResult, OVERLAPPED,
@@ -51,6 +52,8 @@ const PIPE_MAX_INSTANCES: u32 = 1;
 const IO_POLL_SLICE_MS: u32 = 100;
 const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
+const FLUSH_CANCEL_RETRY_INTERVAL: Duration = Duration::from_millis(10);
+const FLUSH_CANCEL_BUDGET: Duration = Duration::from_millis(500);
 /// Well-known Windows `LocalSystem` SID.
 pub const SYSTEM_SID: &str = "S-1-5-18";
 
@@ -545,36 +548,89 @@ impl Write for PipeSession<'_> {
 /// `DisconnectNamedPipe`, while a non-reading client can never wedge drop.
 fn flush_pipe_bounded(handle: HANDLE, timeout: Duration) {
     let raw_handle = handle as usize;
-    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-    let (tid_tx, tid_rx) = std::sync::mpsc::channel::<u32>();
-
-    let join = std::thread::spawn(move || {
-        // SAFETY: Retrieve this worker thread's Win32 ID for bounded cancellation.
-        let tid = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
-        let _ = tid_tx.send(tid);
-        // SAFETY: `handle` remains open until `join.join()` finishes below.
+    flush_pipe_bounded_inner(timeout, Duration::ZERO, move || {
+        // SAFETY: `raw_handle` remains open until the worker exits or cancel finishes.
         unsafe {
             let _ = FlushFileBuffers(raw_handle as HANDLE);
         }
-        let _ = done_tx.send(());
     });
+}
 
-    if done_rx.recv_timeout(timeout).is_err() {
-        // Timed out (non-reading client): cancel the synchronous flush and join.
-        if let Ok(tid) = tid_rx.recv_timeout(Duration::from_millis(50)) {
-            // SAFETY: Open our own worker thread with `THREAD_TERMINATE` (0) —
-            // `CancelSynchronousIo` requires `THREAD_TERMINATE` (0x0001).
-            let th = unsafe { windows_sys::Win32::System::Threading::OpenThread(0x0001, 0, tid) };
+fn flush_pipe_bounded_inner(
+    timeout: Duration,
+    pre_flush_delay: Duration,
+    flush_op: impl FnOnce() + Send + 'static,
+) -> bool {
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let (tid_tx, tid_rx) = std::sync::mpsc::channel::<u32>();
+    let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_cancel = std::sync::Arc::clone(&cancel_flag);
+
+    let spawn_res = std::thread::Builder::new()
+        .name("pipe-flush".to_owned())
+        .spawn(move || {
+            // SAFETY: Retrieve this worker thread's Win32 ID for bounded cancellation.
+            let tid = unsafe { GetCurrentThreadId() };
+            let _ = tid_tx.send(tid);
+            if !pre_flush_delay.is_zero() {
+                std::thread::sleep(pre_flush_delay);
+            }
+            if worker_cancel.load(std::sync::atomic::Ordering::Acquire) {
+                let _ = done_tx.send(());
+                return;
+            }
+            flush_op();
+            let _ = done_tx.send(());
+        });
+
+    let Ok(join) = spawn_res else {
+        // Never panic/abort inside `Drop` on thread creation failure.
+        return false;
+    };
+
+    let mut finished = done_rx.recv_timeout(timeout).is_ok();
+    if !finished {
+        // Timed out (non-reading client): signal cancellation and retry
+        // `CancelSynchronousIo` in a bounded loop so a worker delayed between
+        // `tid_tx.send(tid)` and `FlushFileBuffers` cannot deadlock drop.
+        cancel_flag.store(true, std::sync::atomic::Ordering::Release);
+        let cancel_deadline = Instant::now() + FLUSH_CANCEL_BUDGET;
+        let tid = tid_rx.recv_timeout(Duration::from_millis(50)).ok();
+        let th = tid.map_or(ptr::null_mut(), |thread_id| {
+            // SAFETY: Open our own worker thread with `THREAD_TERMINATE`, which
+            // is required by `CancelSynchronousIo`.
+            unsafe { OpenThread(THREAD_TERMINATE, 0, thread_id) }
+        });
+        loop {
             if !th.is_null() {
-                // SAFETY: `th` is valid; cancels blocking `FlushFileBuffers` so join completes.
+                // SAFETY: `th` is valid; cancels blocking `FlushFileBuffers`.
                 unsafe {
                     let _ = CancelSynchronousIo(th);
-                    CloseHandle(th);
+                }
+            }
+            match done_rx.recv_timeout(FLUSH_CANCEL_RETRY_INTERVAL) {
+                Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    finished = true;
+                    break;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if Instant::now() >= cancel_deadline {
+                        break;
+                    }
                 }
             }
         }
+        if !th.is_null() {
+            // SAFETY: `th` was returned by `OpenThread`.
+            unsafe {
+                CloseHandle(th);
+            }
+        }
     }
-    let _ = join.join();
+    if finished {
+        let _ = join.join();
+    }
+    finished
 }
 
 impl Drop for PipeSession<'_> {
@@ -1030,6 +1086,26 @@ mod tests {
             "non-reading client must not wedge PipeSession::drop"
         );
         client_thread.join().unwrap();
+    }
+
+    #[test]
+    fn flush_pipe_bounded_retries_and_cancels_delayed_flush_worker() {
+        let entered_flush = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let entered_clone = std::sync::Arc::clone(&entered_flush);
+        let start = Instant::now();
+        let finished = flush_pipe_bounded_inner(
+            Duration::from_millis(20),
+            Duration::from_millis(80),
+            move || {
+                entered_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+            },
+        );
+        assert!(finished);
+        assert!(
+            !entered_flush.load(std::sync::atomic::Ordering::SeqCst),
+            "delayed worker must observe cancel flag and skip flush after timeout"
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

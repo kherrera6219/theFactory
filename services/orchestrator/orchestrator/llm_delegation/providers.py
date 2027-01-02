@@ -11,6 +11,7 @@ module so test monkeypatches on ``llm_delegation.providers`` remain active.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -300,10 +301,11 @@ async def _settle_spend_reservation(
             settings=active_settings,
         )
         if not marked:
-            await release_mission_spend_reservation(
+            LOGGER.warning(
+                "holding spend reservation %s/%s as ambiguous after mark_mission_spend_ambiguous returned False (reason=%s)",
                 reservation_mission_id,
                 reservation_id,
-                settings=active_settings,
+                ambiguous_reason[:120],
             )
         return
     actual_cost = _compute_actual_call_cost_usd(normalized, model, result)
@@ -477,11 +479,6 @@ async def _call_provider(
         max_tokens=max_tokens,
         call_context=call_context,
     )
-    allowed, reservation_mission_id, reservation_id = await _reserve_mission_spend_if_needed(
-        normalized, model, prompt, max_tokens, call_context, system_prompt=system_prompt
-    )
-    if not allowed:
-        return None
     pkg = _pkg()
     backends: dict[str, Any] = {
         "anthropic": pkg._call_anthropic,
@@ -495,6 +492,11 @@ async def _call_provider(
     backend = backends.get(normalized)
     if backend is None:
         raise ValueError(f"Unsupported LLM provider: {provider}")
+    allowed, reservation_mission_id, reservation_id = await _reserve_mission_spend_if_needed(
+        normalized, model, prompt, max_tokens, call_context, system_prompt=system_prompt
+    )
+    if not allowed:
+        return None
     kwargs: dict[str, Any] = {"call_context": call_context}
     if _accepts_kwarg(backend, "system_prompt"):
         kwargs["system_prompt"] = system_prompt
@@ -503,16 +505,20 @@ async def _call_provider(
     started = time.perf_counter()
     result: dict[str, Any] | None = None
     ambiguous_reason = ""
+    cancelled = False
     try:
         res = await backend(model, prompt, **kwargs)
         result = res if isinstance(res, dict) else None
         return result
     except BaseException as exc:
-        if _is_ambiguous_provider_error(exc):
+        if isinstance(exc, asyncio.CancelledError):
+            cancelled = True
+            ambiguous_reason = "CancelledError: cancelled mid-flight"
+        elif _is_ambiguous_provider_error(exc):
             ambiguous_reason = f"{type(exc).__name__}: {str(exc)[:200]}"
         raise
     finally:
-        await _finalize_provider_call(
+        finalize_coro = _finalize_provider_call(
             normalized=normalized,
             model=model,
             started=started,
@@ -521,6 +527,13 @@ async def _call_provider(
             reservation_id=reservation_id,
             ambiguous_reason=ambiguous_reason,
         )
+        if cancelled:
+            try:
+                await asyncio.shield(finalize_coro)
+            except asyncio.CancelledError:
+                pass
+        else:
+            await finalize_coro
 
 
 def _extract_response_text(value: Any, *, max_chars: int = 200_000) -> str:

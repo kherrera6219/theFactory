@@ -20,6 +20,7 @@
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const PREVIEW_ASSET_PATH_RE = /^\/api\/local\/preview\/[a-f0-9]{64}\/mission-[a-zA-Z0-9-]+(?:\/|$)/;
+const UNSAFE_HOST_HEADER_RE = /[@/\\?#\s]/;
 
 export type GuardRequest = {
   method: string;
@@ -45,6 +46,31 @@ export function parseAllowedHosts(raw: string | undefined): Set<string> {
   return hosts;
 }
 
+/** Parses and validates a raw Host header as a strict host[:port] authority URL. */
+export function parseSafeHostUrl(hostHeader: string | null | undefined, protocol = "http:"): URL | null {
+  if (!hostHeader) return null;
+  if (UNSAFE_HOST_HEADER_RE.test(hostHeader)) return null;
+  const lower = hostHeader.toLowerCase();
+  if (!lower) return null;
+  let candidate: URL;
+  try {
+    candidate = new URL(`${protocol}//${lower}`);
+  } catch {
+    return null;
+  }
+  if (
+    candidate.username !== "" ||
+    candidate.password !== "" ||
+    candidate.pathname !== "/" ||
+    candidate.search !== "" ||
+    candidate.hash !== "" ||
+    !candidate.hostname
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
 /** Strips the port from a Host header value; keeps IPv6 brackets. */
 export function hostnameOf(hostHeader: string): string {
   const value = hostHeader.trim().toLowerCase();
@@ -57,9 +83,9 @@ export function hostnameOf(hostHeader: string): string {
 }
 
 function isAllowedHost(hostHeader: string | null, env: GuardEnv): boolean {
-  if (!hostHeader) return false;
-  const hostname = hostnameOf(hostHeader);
-  return LOOPBACK_HOSTNAMES.has(hostname) || env.allowedHosts.has(hostname);
+  const candidate = parseSafeHostUrl(hostHeader);
+  if (!candidate) return false;
+  return LOOPBACK_HOSTNAMES.has(candidate.hostname) || env.allowedHosts.has(candidate.hostname);
 }
 
 function originHost(origin: string): string | null {
@@ -102,7 +128,8 @@ export function evaluateRequest(request: GuardRequest, env: GuardEnv): GuardDeci
     const origin = request.headers.get("origin");
     if (origin !== null) {
       const fromHost = origin === "null" ? null : originHost(origin);
-      if (!fromHost || !host || fromHost !== host.trim().toLowerCase()) {
+      const parsedHost = parseSafeHostUrl(host);
+      if (!fromHost || !parsedHost || fromHost !== parsedHost.host.toLowerCase()) {
         return { ok: false, status: 403, reason: "Cross-origin request refused." };
       }
     }

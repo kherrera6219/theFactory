@@ -173,21 +173,29 @@ export function canOpenVsCode(): boolean {
   return result.status === 0;
 }
 
+const MAX_FOLDER_WALK_DEPTH = 16;
+
 export async function summarizeFolderFiles(
   targetPath: string,
-  params?: { maxFiles?: number },
+  params?: { maxFiles?: number; maxDepth?: number },
 ): Promise<{ fileCount: number; totalBytes: number; files: OutputFolderFile[] }> {
   const maxFiles = params?.maxFiles ?? 50;
+  const maxDepth = params?.maxDepth ?? MAX_FOLDER_WALK_DEPTH;
   const files: OutputFolderFile[] = [];
   let fileCount = 0;
   let totalBytes = 0;
 
-  async function walk(currentPath: string) {
+  async function walk(currentPath: string, depth: number) {
+    if (depth > maxDepth) {
+      return;
+    }
     const entries = await readdir(currentPath, { withFileTypes: true });
     for (const entry of entries) {
       const entryPath = path.join(currentPath, entry.name);
       if (entry.isDirectory()) {
-        await walk(entryPath);
+        if (depth < maxDepth) {
+          await walk(entryPath, depth + 1);
+        }
         continue;
       }
       if (!entry.isFile()) {
@@ -205,6 +213,6 @@ export async function summarizeFolderFiles(
     }
   }
 
-  await walk(targetPath);
+  await walk(targetPath, 0);
   return { fileCount, totalBytes, files };
 }

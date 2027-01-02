@@ -28,7 +28,7 @@ const POSIX_HOME_DIR_RE = /(?<![A-Za-z0-9_:.])\/home\/[^\\/:*?"<>|\r\n\s]+/g;
 const MAX_REDACTION_DEPTH = 12;
 
 function isPrivateKeyLabel(label: string): boolean {
-  if (!label.endsWith("PRIVATE KEY")) return false;
+  if (!label.endsWith("PRIVATE KEY") && label !== "PGP PRIVATE KEY BLOCK") return false;
   for (let i = 0; i < label.length; i += 1) {
     const code = label.charCodeAt(i);
     const isUpper = code >= 65 && code <= 90;
@@ -139,36 +139,64 @@ function isRelPathChar(code: number): boolean {
   );
 }
 
+function adjustUrlEndForEscapedQuote(s: string, start: number, end: number): number {
+  if (end < s.length && s.charCodeAt(end) === 34) {
+    let bs = 0;
+    let idx = end - 1;
+    while (idx >= start && s.charCodeAt(idx) === 92) {
+      bs += 1;
+      idx -= 1;
+    }
+    if (bs % 2 === 1) {
+      return end - 1;
+    }
+  }
+  return end;
+}
+
+function findNextSchemeSep(s: string, fromIndex: number): { index: number; length: number } | null {
+  const plainIdx = s.indexOf("://", fromIndex);
+  const escapedIdx = s.indexOf(":\\/\\/", fromIndex);
+  if (plainIdx === -1 && escapedIdx === -1) return null;
+  if (plainIdx !== -1 && (escapedIdx === -1 || plainIdx <= escapedIdx)) {
+    return { index: plainIdx, length: 3 };
+  }
+  return { index: escapedIdx, length: 5 };
+}
+
 /** Linear-time URL userinfo and query-string redactor (no ReDoS backtracking). */
 function redactUrls(input: string): string {
-  // Pass 1: full scheme:// URLs (userinfo + query string).
+  // Pass 1: full scheme:// and JSON-escaped scheme:\/\/ URLs (userinfo + query string).
   let s = input;
-  const schemeSep = "://";
-  let sepIdx = s.indexOf(schemeSep);
-  if (sepIdx !== -1) {
+  let sep = findNextSchemeSep(s, 0);
+  if (sep !== null) {
     let out = "";
     let cursor = 0;
-    while (sepIdx !== -1) {
+    while (sep !== null) {
+      const sepIdx = sep.index;
+      const sepLen = sep.length;
       let schemeStart = sepIdx;
       while (schemeStart > cursor && isSchemeChar(s.charCodeAt(schemeStart - 1))) {
         schemeStart -= 1;
       }
       if (schemeStart === sepIdx || !isAsciiAlpha(s.charCodeAt(schemeStart))) {
-        sepIdx = s.indexOf(schemeSep, sepIdx + 3);
+        sep = findNextSchemeSep(s, sepIdx + sepLen);
         continue;
       }
 
-      const bodyStart = sepIdx + 3;
+      const bodyStart = sepIdx + sepLen;
       let urlEnd = bodyStart;
       while (urlEnd < s.length && !isUrlDelimiter(s.charCodeAt(urlEnd))) {
         urlEnd += 1;
       }
+      urlEnd = adjustUrlEndForEscapedQuote(s, bodyStart, urlEnd);
 
-      // Compute authority boundary (before first '/', '?', or '#').
+      // Compute authority boundary (before first '/', '\/', '?', or '#').
       let authEnd = bodyStart;
       while (authEnd < urlEnd) {
         const ch = s.charCodeAt(authEnd);
         if (ch === 47 || ch === 63 || ch === 35) break;
+        if (ch === 92 && authEnd + 1 < urlEnd && s.charCodeAt(authEnd + 1) === 47) break;
         authEnd += 1;
       }
 
@@ -193,35 +221,36 @@ function redactUrls(input: string): string {
       out += newAuthority;
       out += newRest;
       cursor = urlEnd;
-      sepIdx = s.indexOf(schemeSep, cursor);
+      sep = findNextSchemeSep(s, cursor);
     }
     out += s.slice(cursor);
     s = out;
   }
 
-  // Pass 2: relative paths containing '?' (scan from '?' to stay strictly O(N)).
+  // Pass 2: relative paths containing '?' (with or without leading '/', including JSON-escaped '\/').
   let qIdx = s.indexOf("?");
   if (qIdx === -1) return s;
 
   let out = "";
   let cursor = 0;
+  let scanFloor = 0;
   while (qIdx !== -1) {
     let scan = qIdx;
-    let slashStart = -1;
-    while (scan > cursor) {
+    let seenSlash = false;
+    while (scan > scanFloor) {
       const prevCode = s.charCodeAt(scan - 1);
-      if (!isRelPathChar(prevCode)) break;
-      if (prevCode === 61 && slashStart !== -1) break; // stop at key=/path boundary
+      const isEscapedSlash =
+        prevCode === 92 && scan < s.length && s.charCodeAt(scan) === 47;
+      if (!isRelPathChar(prevCode) && !isEscapedSlash) break;
+      if (prevCode === 61 && seenSlash) break; // stop at key=path boundary
       scan -= 1;
       if (prevCode === 47) {
-        const beforeSlash = scan > 0 ? s.charCodeAt(scan - 1) : -1;
-        if (beforeSlash === -1 || (beforeSlash !== 92 && !isAsciiAlnum(beforeSlash))) {
-          slashStart = scan;
-        }
+        seenSlash = true;
       }
     }
 
-    if (slashStart === -1 || slashStart === qIdx) {
+    if (!seenSlash || scan === qIdx) {
+      scanFloor = qIdx + 1;
       qIdx = s.indexOf("?", qIdx + 1);
       continue;
     }
@@ -232,9 +261,11 @@ function redactUrls(input: string): string {
       if (isUrlDelimiter(ch) || ch === 35) break;
       queryEnd += 1;
     }
+    queryEnd = adjustUrlEndForEscapedQuote(s, qIdx + 1, queryEnd);
 
     const queryPart = s.slice(qIdx + 1, queryEnd);
     if (queryPart.length === 0 || queryPart === "<redacted>") {
+      scanFloor = queryEnd;
       qIdx = s.indexOf("?", queryEnd);
       continue;
     }
@@ -242,6 +273,7 @@ function redactUrls(input: string): string {
     out += s.slice(cursor, qIdx + 1);
     out += "<redacted>";
     cursor = queryEnd;
+    scanFloor = queryEnd;
     qIdx = s.indexOf("?", cursor);
   }
   out += s.slice(cursor);
@@ -347,12 +379,14 @@ export function redactDiagnosticText(input: string): string {
   s = s.replace(STANDALONE_JWT_RE, "[REDACTED_TOKEN]");
   s = s.replace(API_KEY_TOKEN_RE, "[REDACTED_TOKEN]");
   s = s.replace(WINDOWS_SID_RE, "[REDACTED_SID]");
+  // Redact URLs before user-dir placeholders so `file:///C:/Users/alice?token=secret`
+  // keeps its query string redacted (angle brackets in `<USER_DIR>` are URL delimiters).
+  s = redactUrls(s);
   s = s.replace(UNC_USER_DIR_JSON_RE, "<USER_DIR>");
   s = s.replace(UNC_USER_DIR_RE, "<USER_DIR>");
   s = s.replace(WINDOWS_USER_DIR_JSON_RE, "<USER_DIR>");
   s = s.replace(WINDOWS_USER_DIR_RE, "<USER_DIR>");
   s = s.replace(POSIX_HOME_DIR_RE, "<USER_DIR>");
-  s = redactUrls(s);
   s = redactEmails(s);
   return s;
 }

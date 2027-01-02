@@ -13,6 +13,8 @@ import {
   deletePreviewSessionFromSharedStore,
   inspectMissionPreviewTarget,
   lookupPreviewSessionFromSharedStore,
+  resolvePreviewAssetPath,
+  rewritePreviewHtml,
   startPreviewSession,
   syncPreviewSessionToSharedStore,
 } from "../_lib/preview-sessions";
@@ -319,6 +321,98 @@ describe("local preview session API & asset serving", () => {
       });
     } finally {
       rmSync(outsideRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("returns 400 on JSON null/array bodies, blocks decoded slash dotfile segments, validates shared store kind/timestamps, and avoids $ replacement hazards", async () => {
+    // POST JSON null / array -> 400 (not 500)
+    for (const body of ["null", "[]", '"str"']) {
+      const res = await POST(
+        new NextRequest("http://127.0.0.1:3100/api/local/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        }),
+      );
+      expect(res.status).toBe(400);
+    }
+
+    // Decoded slash inside asset segment ("sub/.env") is rejected
+    expect(resolvePreviewAssetPath(path.join(tempRoot, missionId, "dist"), ["sub/.env"])).toEqual({
+      ok: false,
+      status: 400,
+      error: "Invalid asset path.",
+    });
+
+    // Unknown kind / non-finite createdAt in shared store are rejected
+    const badKindTok = "d".repeat(64);
+    await setExKey(
+      `mc:preview:${badKindTok}`,
+      JSON.stringify({
+        sessionId: "prev-k",
+        missionId,
+        kind: "bogus",
+        mode: "web",
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+      }),
+      60,
+    );
+    expect(await lookupPreviewSessionFromSharedStore(badKindTok)).toBeNull();
+
+    const missingKindTok = "e".repeat(64);
+    await setExKey(
+      `mc:preview:${missingKindTok}`,
+      JSON.stringify({
+        sessionId: "prev-m",
+        missionId,
+        mode: "web",
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+      }),
+      60,
+    );
+    expect(await lookupPreviewSessionFromSharedStore(missingKindTok)).toBeNull();
+
+    // rewritePreviewHtml preserves literal $& / $$ sequences in basePrefix
+    const rewritten = rewritePreviewHtml(
+      '<html><head></head><body><script src="/app.js"></script></body></html>',
+      "/prefix/$&",
+    );
+    expect(rewritten).toContain('src="/prefix/$&/app.js"');
+
+    // Inspector route rejects userinfo/path host header injection and accepts explicit :80/:443 on allowed hosts
+    const session = startPreviewSession(missionId)!;
+    const nonce = "0123456789abcdef0123456789abcdef";
+    for (const badHost of [
+      "127.0.0.1:3100@evil.example:3100",
+      "[::1]@evil.example:3100",
+      "127.0.0.1:3100/foo",
+    ]) {
+      const badHostRes = await GET_ASSET(
+        new NextRequest(
+          `http://127.0.0.1:3100/api/local/preview/${session.token}/${missionId}/__thefactory_inspector.js?nonce=${nonce}`,
+          { headers: { host: badHost } },
+        ),
+        { params: Promise.resolve({ token: session.token, missionId, asset: ["__thefactory_inspector.js"] }) },
+      );
+      expect(badHostRes.status).toBe(403);
+    }
+
+    const prevAllowed = process.env.MISSION_CONTROL_ALLOWED_HOSTS;
+    try {
+      process.env.MISSION_CONTROL_ALLOWED_HOSTS = "factory.lan";
+      const explicitPortRes = await GET_ASSET(
+        new NextRequest(
+          `http://factory.lan/api/local/preview/${session.token}/${missionId}/__thefactory_inspector.js?nonce=${nonce}`,
+          { headers: { host: "factory.lan:80" } },
+        ),
+        { params: Promise.resolve({ token: session.token, missionId, asset: ["__thefactory_inspector.js"] }) },
+      );
+      expect(explicitPortRes.status).toBe(200);
+    } finally {
+      if (prevAllowed === undefined) delete process.env.MISSION_CONTROL_ALLOWED_HOSTS;
+      else process.env.MISSION_CONTROL_ALLOWED_HOSTS = prevAllowed;
     }
   });
 });

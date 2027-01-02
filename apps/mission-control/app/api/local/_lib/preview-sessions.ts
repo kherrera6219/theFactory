@@ -303,16 +303,20 @@ export async function lookupPreviewSessionFromSharedStore(
   if (
     typeof record.sessionId !== "string" ||
     typeof record.missionId !== "string" ||
+    (record.kind !== "static" && record.kind !== "live_vm") ||
     (record.mode !== "web" && record.mode !== "non_ui") ||
     typeof record.expiresAt !== "number" ||
-    record.expiresAt <= Date.now()
+    !Number.isFinite(record.expiresAt) ||
+    record.expiresAt <= Date.now() ||
+    (record.createdAt !== undefined &&
+      (typeof record.createdAt !== "number" || !Number.isFinite(record.createdAt)))
   ) {
     return null;
   }
   return {
     sessionId: record.sessionId,
     missionId: record.missionId,
-    kind: record.kind === "live_vm" ? "live_vm" : "static",
+    kind: record.kind,
     mode: record.mode,
     entryFile: typeof record.entryFile === "string" ? record.entryFile : null,
     hasDistBuild: Boolean(record.hasDistBuild),
@@ -341,7 +345,7 @@ export function resolvePreviewAssetPath(
 ): { ok: true; filePath: string } | { ok: false; status: number; error: string } {
   const cleanedSegments: string[] = [];
   for (const rawSeg of assetSegments) {
-    if (rawSeg.includes("\0") || rawSeg.includes("\\")) {
+    if (rawSeg.includes("\0") || rawSeg.includes("\\") || rawSeg.includes("/")) {
       return { ok: false, status: 400, error: "Invalid asset path." };
     }
     const seg = rawSeg.trim();
@@ -432,7 +436,7 @@ export function rewritePreviewHtml(
   // Rewrite root-relative src="/..." and href="/..." (excluding protocol-relative "//").
   const rewritten = html.replace(
     /\b(src|href)=(["'])\/(?!\/)/gi,
-    `$1=$2${normalizedBase}/`,
+    (_match, attr: string, quote: string) => `${attr}=${quote}${normalizedBase}/`,
   );
   const nonce = options?.bridgeNonce ?? "";
   const inspectorTag =
@@ -441,7 +445,7 @@ export function rewritePreviewHtml(
       : "";
   const injectedScripts = `${PREVIEW_CONSOLE_BRIDGE}${inspectorTag}`;
   if (/<\/head\s*>/i.test(rewritten)) {
-    return rewritten.replace(/<\/head\s*>/i, `${injectedScripts}</head>`);
+    return rewritten.replace(/<\/head\s*>/i, () => `${injectedScripts}</head>`);
   }
   return `${injectedScripts}${rewritten}`;
 }

@@ -74,6 +74,10 @@ export function LivePreviewPane({
       if (!iframeRef.current?.contentWindow || event.source !== iframeRef.current.contentWindow) {
         return;
       }
+      // Sandboxed iframe without allow-same-origin MUST have opaque "null" origin ("" in jsdom).
+      if (event.origin !== 'null' && event.origin !== '') {
+        return;
+      }
       const data = event.data as {
         source?: unknown;
         level?: unknown;

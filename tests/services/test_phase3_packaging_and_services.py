@@ -184,6 +184,7 @@ def test_resolve_schema_protocol_and_signing_key_paths(
         ("jaeger\\v1\\traces", None),
         ("jaeger:bad", None),
         ("http://bad\nhost:4318", None),
+        ("http://user:pass@otel.internal:4318/v1/traces", None),
         ("http://jaeger:4318/v1/traces", ("jaeger", 4318)),
         ("https://otel.example.com/v1/traces", ("otel.example.com", 443)),
         ("http://otel.example.com/v1/traces", ("otel.example.com", 80)),
@@ -237,6 +238,9 @@ def test_is_internal_object_store_url_disabled_no_fallback(
 
     monkeypatch.setenv("OBJECT_STORAGE_ENDPOINT", "http://127.0.0.1:badport")
     assert proxy_helpers.is_internal_object_store_url("http://127.0.0.1:8333/b/k") is False
+    monkeypatch.setenv("OBJECT_STORAGE_ENDPOINT", "http://127.0.0.1:0")
+    assert proxy_helpers.is_internal_object_store_url("http://127.0.0.1:80/b/k") is False
+    assert proxy_helpers.is_internal_object_store_url("http://[bad-ipv6/b/k") is False
 
 
 def test_tracing_empty_endpoint_forced_failure_span_and_flush(
@@ -446,6 +450,14 @@ def test_validate_ollama_base_url_and_allowed_paths(monkeypatch: pytest.MonkeyPa
         adapters_ollama.validate_ollama_base_url("http://localhost:11434#frag")
     with pytest.raises(ValueError, match="path"):
         adapters_ollama.validate_ollama_base_url("http://localhost:11434/api/chat")
+    for bad_ollama in (
+        "http://localhost:abc",
+        "http://localhost:99999",
+        "http://localhost:11434\t",
+        "http://localhost:11434\r\n",
+    ):
+        with pytest.raises(ValueError):
+            adapters_ollama.validate_ollama_base_url(bad_ollama)
 
     with pytest.raises(ValueError, match="non-loopback"):
         adapters_ollama.validate_ollama_base_url(
@@ -617,6 +629,41 @@ def test_pki_bootstrap_and_rotation(tmp_path: Path) -> None:
     assert reissued["issued_services"] == ["orchestrator"]
     assert reissued["reused_services"] == []
 
+    # _load_ca rejects mismatched CA private key / certificate pair.
+    mismatch_dir = tmp_path / "mismatch-ca"
+    mismatch_dir.mkdir()
+    (mismatch_dir / "ca.key").write_bytes((other_ca_dir / "ca.key").read_bytes())
+    (mismatch_dir / "ca.crt").write_bytes((stale_dir / "ca.crt").read_bytes())
+    with pytest.raises(ValueError, match="does not match"):
+        pki_bootstrap._load_ca(mismatch_dir)
+
+    # _issue_service_leaf falls back when CA certificate lacks SubjectKeyIdentifier.
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    no_ski_key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "no-ski-ca")])
+    no_ski_cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(no_ski_key.public_key())
+        .serial_number(1)
+        .not_valid_before(t0 - timedelta(days=1))
+        .not_valid_after(t0 + timedelta(days=365))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .sign(private_key=no_ski_key, algorithm=hashes.SHA256())
+    )
+    _, leaf_from_no_ski = pki_bootstrap._issue_service_leaf(
+        "orchestrator",
+        no_ski_key,
+        no_ski_cert,
+        installation_id="inst-noski",
+        now=t0,
+        leaf_ttl_days=180,
+    )
+    assert leaf_from_no_ski.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier)
+
 
 def test_atomic_write_bytes_backup_false_and_mode(tmp_path: Path) -> None:
     from shared_runtime import atomic_io
@@ -705,3 +752,42 @@ def test_generate_service_configs_deterministic_and_cli(tmp_path: Path) -> None:
             },
         )
     assert "printf '%s exited with code %s\\n' orchestrator " in mod._render_s6_finish("orchestrator")
+
+    # DEFAULT_MANIFEST_PATH is anchored to repo root, and disabled services (jaeger) are skipped.
+    assert mod.DEFAULT_MANIFEST_PATH.is_absolute()
+    real_entries = mod._service_entries(mod.load_manifest())
+    real_names = {entry["name"] for entry in real_entries}
+    assert "jaeger" not in real_names
+    assert "orchestrator" in real_names
+
+    # Duplicate service names, bool/out-of-range ports/max_connections, and whitespace/# in Redis rejected.
+    with pytest.raises(ValueError, match="duplicate"):
+        mod.generate_configs(
+            tmp_path / "dup-svc",
+            manifest={
+                **mod.DEFAULT_MANIFEST,
+                "services": [{"name": "orch"}, {"name": "orch"}],
+            },
+        )
+    with pytest.raises(ValueError, match="integer"):
+        mod.generate_configs(
+            tmp_path / "bool-port",
+            manifest={**mod.DEFAULT_MANIFEST, "redis": {**mod.DEFAULT_MANIFEST["redis"], "port": True}},
+        )
+    with pytest.raises(ValueError, match=r"\[1, 65535\]"):
+        mod.generate_configs(
+            tmp_path / "bad-port",
+            manifest={**mod.DEFAULT_MANIFEST, "postgres": {**mod.DEFAULT_MANIFEST["postgres"], "port": 70000}},
+        )
+    with pytest.raises(ValueError, match="whitespace or '#'"):
+        mod.generate_configs(
+            tmp_path / "bad-redis-ws",
+            manifest={
+                **mod.DEFAULT_MANIFEST,
+                "redis": {**mod.DEFAULT_MANIFEST["redis"], "bind": "127.0.0.1 # comment"},
+            },
+        )
+    quoted_cmd = mod._format_service_command(
+        {"name": "svc", "executable": "/opt/bin/my svc", "args": ["--flag", "a;b"]}, "svc"
+    )
+    assert quoted_cmd == "'/opt/bin/my svc' --flag 'a;b'"

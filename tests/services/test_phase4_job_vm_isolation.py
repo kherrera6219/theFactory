@@ -205,7 +205,7 @@ def test_verify_runner_capabilities_never_falls_back_to_host(
     def _fake_run(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         assert argv == [str(fake_sup), "--probe-json"]
         return subprocess.CompletedProcess(
-            argv, 0, stdout=json.dumps({"whpx_present": True}), stderr=""
+            argv, 0, stdout=json.dumps({"ok": True, "whpx_present": True}), stderr=""
         )
 
     monkeypatch.setattr(runner.subprocess, "run", _fake_run)
@@ -383,3 +383,250 @@ def test_to_schema_dict_matches_canonical_job_contract_schema() -> None:
         ),
     )
     validator.validate(multi.to_schema_dict())
+
+
+def test_job_contract_parity_hardening_rules() -> None:
+    # OpaqueId max 64, must start & end alphanumeric.
+    for bad_id in ("a" * 65, "job-", "-job"):
+        with pytest.raises(contract.JobValidationError):
+            contract.validate_job_descriptor(_single_job(job_id=bad_id))
+    contract.validate_job_descriptor(_single_job(job_id="a"))
+    contract.validate_job_descriptor(_single_job(job_id="a" * 64))
+
+    # single_service must validate services[0] (do not early-return).
+    bad_single_svc = contract.JobServiceSpec(
+        name="BAD_NAME",
+        pack_id="python-3.12",
+        toolchain_digest=PINNED_DIGEST,
+        command=("true",),
+        memory_mb=128,
+    )
+    with pytest.raises(contract.JobValidationError, match="Invalid service name"):
+        contract.validate_job_descriptor(_single_job(services=(bad_single_svc,)))
+
+    # single_service must forbid subnet_cidr.
+    with pytest.raises(contract.JobValidationError, match="subnet_cidr"):
+        contract.validate_job_descriptor(
+            _single_job(
+                network=contract.JobNetworkPolicy(
+                    mode="zero_nics", subnet_cidr="172.31.250.0/24"
+                )
+            )
+        )
+
+    # _validate_ro_ref parity rules.
+    for bad_ref in (
+        "a" * 240,
+        "snap//double",
+        "snap/trailing./file",
+        "snap/trailing /file",
+        "snap/CON .txt",
+        "snap/CONIN$",
+        "snap/COM0",
+        "snap/.aws/config",
+        "snap/id_ecdsa",
+        "snap/server.pem",
+        "snap/bad<char>",
+    ):
+        with pytest.raises(contract.JobValidationError):
+            contract.validate_job_descriptor(_single_job(input_snapshot_ref=bad_ref))
+
+    # multi_service DNS rules, duplicate rejection, strict subnet_cidr, sum <= vm memory_mb.
+    svcs = (
+        contract.JobServiceSpec(
+            name="api",
+            pack_id="python-3.12",
+            toolchain_digest=PINNED_DIGEST,
+            command=("true",),
+            memory_mb=512,
+        ),
+        contract.JobServiceSpec(
+            name="db",
+            pack_id="python-3.12",
+            toolchain_digest=PINNED_DIGEST,
+            command=("true",),
+            memory_mb=512,
+        ),
+    )
+    good_multi = contract.build_multi_service_job(
+        job_id="job-m-dns",
+        workspace_id="ws-001",
+        installation_id="inst-001",
+        pack_id="python-3.12",
+        toolchain_digest=PINNED_DIGEST,
+        input_snapshot_ref="snapshots/ws-001/rev-2",
+        command=("true",),
+        services=svcs,
+        dns_names=("api.job.internal", "db.local"),
+    )
+    contract.validate_job_descriptor(good_multi)
+
+    for bad_dns in (
+        ("api", "api"),
+        ("evil.com",),
+        ("10.0.0.1",),
+        ("bad..internal",),
+        ("-api.internal",),
+    ):
+        with pytest.raises(contract.JobValidationError):
+            contract.validate_job_descriptor(
+                replace(good_multi, network=replace(good_multi.network, dns_names=bad_dns))
+            )
+
+    # Non-strict subnet_cidr and missing subnet_cidr fail closed (and to_schema_dict fails closed).
+    for bad_subnet in (None, "172.31.250.1/24", "0.0.0.0/0"):
+        bad_desc = replace(
+            good_multi, network=replace(good_multi.network, subnet_cidr=bad_subnet)
+        )
+        with pytest.raises(contract.JobValidationError):
+            contract.validate_job_descriptor(bad_desc)
+        with pytest.raises(contract.JobValidationError):
+            bad_desc.to_schema_dict()
+
+    # Non-string deny_cidrs entries (bool/int) rejected.
+    with pytest.raises(contract.JobValidationError):
+        contract.validate_job_descriptor(
+            replace(
+                good_multi,
+                network=replace(good_multi.network, deny_cidrs=(True,)),  # type: ignore[arg-type]
+            )
+        )
+
+    # Combined service memory must not exceed VM resources.memory_mb.
+    with pytest.raises(contract.JobValidationError, match="VM memory_mb"):
+        contract.validate_job_descriptor(
+            replace(
+                good_multi,
+                resources=replace(good_multi.resources, memory_mb=512),
+            )
+        )
+
+
+def test_job_vm_runner_hardening_checks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sup = tmp_path / "thefactory-supervisor.exe"
+    sup.write_bytes(b"stub")
+
+    for bad_timeout in (True, float("nan"), float("inf"), 0.0, -1.0):
+        with pytest.raises(runner.JobVmExecutionError, match="timeout"):
+            runner._run_supervisor_json([str(sup)], timeout_s=bad_timeout, action="probe")
+
+    # Empty stdout fails closed.
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda argv, **_k: subprocess.CompletedProcess(argv, 0, stdout="", stderr=""),
+    )
+    with pytest.raises(runner.JobVmExecutionError, match="empty stdout"):
+        runner._run_supervisor_json([str(sup)], timeout_s=5.0, action="probe")
+
+    # Probe returning {"whpx_present": True} without ok/ready==True fails closed.
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda argv, **_k: subprocess.CompletedProcess(
+            argv, 0, stdout=json.dumps({"whpx_present": "yes"}), stderr=""
+        ),
+    )
+    caps = runner.verify_runner_capabilities(supervisor_bin=sup, guest_cache_dir=tmp_path)
+    assert caps.supervisor_available is False
+    assert caps.whpx_present is False
+
+    # Empty guest asset files must not report ready.
+    for asset_name in runner._GUEST_ASSET_FILES:
+        (tmp_path / asset_name).write_bytes(b"")
+    assert runner._check_guest_assets(tmp_path) is False
+
+
+def test_offline_intake_hardening_checks(tmp_path: Path) -> None:
+    import os
+
+    for bad_url in (
+        "https://pypi.org:notaport/simple/pkg/",
+        "https://pypi.org./simple/pkg/",
+        "https://pypi.org/simple/%2e%2e/admin",
+        "https://pypi.org/simple/pkg%2fsub",
+        "https://pypi.org/simple/pkg%5csub",
+    ):
+        with pytest.raises(intake.IntakePolicyError):
+            intake.validate_source_url(bad_url)
+
+    for bad_name in ("pkg.whl.", "CON .txt", "COM0.whl", "CONIN$.whl"):
+        with pytest.raises(intake.IntakePolicyError):
+            intake._validate_safe_filename(bad_name)
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "requirements.txt").write_text("demo==1.0.0\n", encoding="utf-8")
+    src = tmp_path / "src"
+    src.mkdir()
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    payload = b"wheel-bytes-1.0.0"
+    wheel = "demo-1.0.0-py3-none-any.whl"
+    src_file = src / wheel
+    src_file.write_bytes(payload)
+    spec = intake.OfflineArtifactSpec(
+        name="demo",
+        version="1.0.0",
+        ecosystem="pypi",
+        source_url="https://files.pythonhosted.org/packages/demo-1.0.0-py3-none-any.whl",
+        sha256_digest=f"sha256:{hashlib.sha256(payload).hexdigest()}",
+        size_bytes=len(payload),
+        filename=wheel,
+    )
+
+    # First stage succeeds; re-staging over read-only dest also succeeds.
+    staged = intake.stage_offline_dependencies(
+        ws_dir=ws,
+        manifests=["requirements.txt"],
+        source_dir=src,
+        dep_cache_root=cache,
+        artifacts=(spec,),
+        inferred_lang="python",
+    )
+    restaged = intake.stage_offline_dependencies(
+        ws_dir=ws,
+        manifests=["requirements.txt"],
+        source_dir=src,
+        dep_cache_root=cache,
+        artifacts=(spec,),
+        inferred_lang="python",
+    )
+    assert restaged.manifest_sha256 == staged.manifest_sha256
+
+    # Digest mismatch leaves no .tmp files behind.
+    with pytest.raises(intake.IntakePolicyError, match="digest mismatch"):
+        intake.stage_offline_dependencies(
+            ws_dir=ws,
+            manifests=["requirements.txt"],
+            source_dir=src,
+            dep_cache_root=cache,
+            artifacts=(replace(spec, sha256_digest=ALT_DIGEST),),
+            inferred_lang="python",
+        )
+    assert not list(staged.staging_dir.glob("*.tmp"))
+
+    # Hardlinked source file is rejected.
+    hardlink = tmp_path / "linked.whl"
+    os.link(src_file, hardlink)
+    try:
+        with pytest.raises(intake.IntakePolicyError, match="hardlink"):
+            intake._verify_contained_regular_file(src, wheel, "source")
+    finally:
+        hardlink.unlink()
+
+    # Manifest artifact bool size_bytes rejected.
+    with pytest.raises(intake.IntakePolicyError, match="integer"):
+        intake._parse_manifest_artifact(
+            {
+                "name": "demo",
+                "version": "1.0.0",
+                "ecosystem": "pypi",
+                "source_url": spec.source_url,
+                "sha256_digest": spec.sha256_digest,
+                "size_bytes": True,
+                "filename": wheel,
+            }
+        )

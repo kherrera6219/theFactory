@@ -120,12 +120,16 @@ def clear_mission_spend_policy(mission_id: str) -> None:
         return
     _MISSION_SPEND_POLICIES.pop(mid, None)
     _INFLIGHT_RESERVATIONS.pop(mid, None)
-    _FALLBACK_SPEND_LOCKS.pop(mid, None)
+    fallback_lock = _FALLBACK_SPEND_LOCKS.get(mid)
+    if fallback_lock is not None and not fallback_lock.locked():
+        _FALLBACK_SPEND_LOCKS.pop(mid, None)
     try:
         loop = asyncio.get_running_loop()
         loop_locks = _SPEND_LOCKS.get(loop)
         if loop_locks is not None:
-            loop_locks.pop(mid, None)
+            active_lock = loop_locks.get(mid)
+            if active_lock is not None and not active_lock.locked():
+                loop_locks.pop(mid, None)
     except RuntimeError:
         pass
 

@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use runtime_core::{is_valid_sha256_hex, PIPE_PREFIX};
+use runtime_core::{is_valid_installation_id, is_valid_sha256_hex, PIPE_PREFIX};
 use runtime_windows::harden_dll_search_path;
 use supervisor::{
     extract_quarantine_file, plan_drain_file, reconcile_orphans_dir, run_probe_oneshot,
@@ -178,9 +178,14 @@ fn parse_serve_args(rest: &[String]) -> Result<CliMode, String> {
                     return Err("duplicate --pipe-name flag".to_owned());
                 }
                 let name = next_flag_value("--pipe-name", &mut iter)?;
-                if !name.starts_with(PIPE_PREFIX) || name.len() <= PIPE_PREFIX.len() {
+                let Some(suffix) = name.strip_prefix(PIPE_PREFIX) else {
                     return Err(format!(
                         "--pipe-name must start with {PIPE_PREFIX}, got `{name}`"
+                    ));
+                };
+                if !is_valid_installation_id(suffix) {
+                    return Err(format!(
+                        "--pipe-name suffix must be a valid installation_id, got `{name}`"
                     ));
                 }
                 pipe_name = Some(name.to_owned());
@@ -412,5 +417,29 @@ mod tests {
                 manifest_sha256: Some(valid_sha),
             }
         );
+    }
+
+    #[test]
+    fn rejects_invalid_pipe_name_suffixes() {
+        for bad_pipe in [
+            r"\\.\pipe\thefactory-runtime-../evil",
+            r"\\.\pipe\thefactory-runtime-a\b",
+            r"\\.\pipe\thefactory-runtime-bad id",
+            r"\\.\pipe\thefactory-runtime-",
+        ] {
+            assert!(
+                parse_cli_args(&s(&[
+                    "--serve",
+                    "--install-id",
+                    "inst-1",
+                    "--data-dir",
+                    r"C:\tmp",
+                    "--pipe-name",
+                    bad_pipe
+                ]))
+                .is_err(),
+                "expected rejection for `{bad_pipe}`"
+            );
+        }
     }
 }

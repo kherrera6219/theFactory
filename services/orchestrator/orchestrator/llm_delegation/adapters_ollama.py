@@ -39,21 +39,18 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
-def validate_ollama_base_url(
-    base_url: str,
-    *,
-    local_only_enforced: bool = False,
-) -> str:
-    """Validate an Ollama base URL against scheme, credential, and loopback rules."""
-    enforced = local_only_enforced or (
-        os.getenv("LOCAL_ONLY_LLM_ENFORCED", "").strip().lower() in _TRUTHY_VALUES
-    )
-    raw = str(base_url or "").strip()
-    if not raw:
-        raise ValueError("OLLAMA_BASE_URL must be non-empty")
-    if "\\" in raw:
-        raise ValueError("backslashes are not allowed in Ollama base URL")
-    parsed = urlparse(raw)
+def _parse_and_validate_ollama_url(raw: str) -> str:
+    if any(ch in raw for ch in ("\\", "\t", "\r", "\n")) or any(
+        ord(ch) < 32 or ord(ch) == 127 for ch in raw
+    ):
+        raise ValueError("unsafe characters or backslashes are not allowed in Ollama base URL")
+    try:
+        parsed = urlparse(raw)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"invalid Ollama base URL: {exc}") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"invalid Ollama base URL port: {port}")
     if parsed.scheme.lower() not in {"http", "https"}:
         raise ValueError(f"unsupported Ollama URL scheme: {parsed.scheme!r}")
     if parsed.username is not None or parsed.password is not None:
@@ -65,6 +62,27 @@ def validate_ollama_base_url(
     host = (parsed.hostname or "").strip()
     if not host:
         raise ValueError("Ollama base URL must include a hostname")
+    return host
+
+
+def validate_ollama_base_url(
+    base_url: str,
+    *,
+    local_only_enforced: bool = False,
+) -> str:
+    """Validate an Ollama base URL against scheme, credential, and loopback rules."""
+    enforced = local_only_enforced or (
+        os.getenv("LOCAL_ONLY_LLM_ENFORCED", "").strip().lower() in _TRUTHY_VALUES
+    )
+    raw_input = str(base_url or "")
+    if any(ch in raw_input for ch in ("\\", "\t", "\r", "\n")) or any(
+        ord(ch) < 32 or ord(ch) == 127 for ch in raw_input
+    ):
+        raise ValueError("unsafe characters or backslashes are not allowed in Ollama base URL")
+    raw = raw_input.strip()
+    if not raw:
+        raise ValueError("OLLAMA_BASE_URL must be non-empty")
+    host = _parse_and_validate_ollama_url(raw)
     if enforced and not _is_loopback_host(host):
         raise ValueError(
             f"non-loopback Ollama host {host!r} rejected under LOCAL_ONLY_LLM_ENFORCED"
