@@ -11,7 +11,39 @@ Audience: Maintainers, operators, and AI coding agents
 > - [ADR-0003 — Desktop Data Store Profile, 16 GB RAM Budget & Ephemeral Stores](adr/ADR-0003-desktop-store-profile-ram.md) (`AD-3`)
 > - [ADR-0004 — Docker Retirement Scope (`08A` vs `08B`)](adr/ADR-0004-docker-retirement-scope.md) (`AD-4`)
 >
-> The backlog sections below track `v3.1.x` operational/security items triaged into Phase 00.5 (`Fix Now` vs `Fix During Port`). Phase 0 evidence (`2027-01-01`, `HEAD` `b2cd4674`) verified: `00.1` active GitHub rulesets (`31062740`, `31062741`), `00.3` live GitHub Actions fresh-runner handoff PASS (Draft PR `#854`, run `53214193204`, `70/70` `stable`, `secret_hits=0`), `00.4` deterministic `$0.00` mission baseline PASS (`248/248` in `20.026s`), `00.5d-1` Pillow `13.0.0` still latest (waiver expires `2027-01-31`), and `00.5e` disposable PostgreSQL `16.16` `V001`–`V021` dry-run PASS (`499.14 ms` / `19.12 ms`, SQLSTATE `42501` immutability). Deferred external/human gates: `00.4` clean-install Windows VM / `00.5d-3` interactive UAC reinstall and `00.5d-2` DISA release confirmation (`P24-10`/`P24-11`). See [v311_baseline_2027-01-01.md](evidence/v311_baseline_2027-01-01.md) and [phase-00-exit.json](evidence/phase-00-exit.json).
+> The backlog sections below track `v3.1.x` operational/security items triaged into Phase 00.5 (`Fix Now` vs `Fix During Port`). Phase 0 evidence (`2027-01-01`, `HEAD` `b2cd4674`) verified: `00.1` active GitHub rulesets (`31062740`, `31062741`), `00.3` live GitHub Actions fresh-runner handoff PASS (Draft PR `#854`, run `53214193204`, `70/70` `stable`, `secret_hits=0`), `00.4` deterministic `$0.00` mission baseline PASS (`248/248` in `20.026s`), `00.5d-1` Pillow `13.0.0` still latest (waiver expires `2027-01-31`), and `00.5e` disposable PostgreSQL `16.16` `V001`–`V021` dry-run PASS (`499.14 ms` / `19.12 ms`, SQLSTATE `42501` immutability). Phase 01 local verification (`2027-01-01`, PR `#857`) passed BOTH Tier 1 native WHPX and Tier 2 live Debian 12 Bookworm `glibc 2.36` on WHPX on Windows 11 Home x64. External certification/shipping gates are deferred to the **Microsoft Partnership Make-Ready List** below so local **Phase 02** development proceeds immediately on this PC under `D0-Provisional`. See [v311_baseline_2027-01-01.md](evidence/v311_baseline_2027-01-01.md), [phase-00-exit.json](evidence/phase-00-exit.json), [phase01_windows_feasibility_2027-01-01.md](evidence/phase01_windows_feasibility_2027-01-01.md), and [phase-01-exit.json](evidence/phase-01-exit.json).
+
+## Microsoft Partnership Make-Ready List (Deferred Pre-Ship / Enterprise Gates)
+
+> **Owner decision (`2027-01-01`):** Active v4.0 engineering and testing will run on the primary **Windows 11 Home x64** development PC (where both Tier 1 native WHPX and Tier 2 live Debian 12 Bookworm `glibc 2.36` WHPX already passed with zero Docker, zero WSL, and zero UAC at runtime). All external Windows SKU matrix checks, code signing, clean-install VM validation, and enterprise compliance gates below are deferred to the **Microsoft Partnership Make-Ready** milestone (Phases 07 / 09) prior to public distribution or Microsoft Partner Demo. **Local Phase 02 development is unblocked under `D0-Provisional`.**
+
+### External Windows SKU Matrix (Deferred from Phase 01 → Phase 07/09)
+
+Run the two read-only, sanitized probes on each target environment (zero admin/UAC, zero OS changes, zero Docker/WSL):
+
+```powershell
+python experiments/windows-runtime/probe_windows_virt.py --output host_probe_<sku>.json
+python experiments/windows-runtime/whpx_microvm_probe.py --output vertical_slice_<sku>.json
+```
+
+- [ ] **Windows 11 Pro x64** (`win11_pro`) — verify WHPX vs HCS vs Hyper-V WMI v2 without conflicts.
+- [ ] **Windows 11 Enterprise x64 with Credential Guard ON** (`win11_ent_cg`) — verify unprivileged WHPX execution under enterprise VBS policy.
+- [ ] **Windows 11 x64 with Smart App Control ON** (`win11_sac_on`) — verify signed binaries/installer under `VerifiedAndReputablePolicyState=1`.
+- [ ] **Windows 11 x64 16 GB RAM host** (`win11_16gb`) — verify `>= 2.00 GB` free headroom per `GAP-23` under `company-lite` Trusted VM + host.
+
+### Clean-Install & Code-Signing Gates (Phase 00 / 07)
+
+- [ ] **Clean-install Windows VM verification (`00.4`)** — verify fresh install on a clean Windows VM with no prior dev tools.
+- [ ] **Interactive UAC uninstall / reinstall (`00.5d-3`)** — verify `installer.nsh` HKLM ARP fix, launch, and `%APPDATA%` TLS storage interactively.
+- [ ] **Production code signing & RFC 3161 timestamping (`07.1`)** — sign Windows installer and bundled executables via Azure Trusted Signing / EV cert.
+
+### Enterprise Compliance & Pre-Demo Qualification (Phase 00 / 09)
+
+- [ ] **DISA release confirmation (`00.5d-2`)** — confirm assigned DISA release versions for Knowledge Lake `P24-10` / `P24-11`.
+- [ ] **72-hour supervised soak (`09.1`)** — execute on exact signed release candidate (`≤ 0.5 MB/hr` leak slope, `≤ 1%` handle drift, `0` OOM/panics).
+- [ ] **Independent security review (`09.1`)** — third-party review of privileged helper operations and guest isolation boundaries.
+- [ ] **GPL/LGPL source-offer & commercial rights review (`09.3`)** — confirm compliance for bundled Linux kernel/glibc/toolchain packs and PolyForm commercial licensing.
+- [ ] **8-minute Microsoft Partner Demo rehearsal (`09.4`)** — end-to-end clean-machine demo without Docker, WSL, or manual prerequisites.
 
 This is the active TODO list for theFactory. Superseded sprint plans, historical
 backlogs, and old phase notes live under `docs/archive/` and should not be used

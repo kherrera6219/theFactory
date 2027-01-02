@@ -1,14 +1,16 @@
 {
   "schema_version": "1.0.0",
   "phase": "01",
-  "status": "tier1_and_tier2_passed_external_sku_matrix_pending",
+  "status": "phase1_local_complete_external_skus_deferred_to_ms_partner_make_ready",
+  "phase2_local_dev_unblocked": true,
+  "owner_deferral_decision": "2027-01-01: Local development and testing continue on Windows 11 Home x64 under D0-Provisional; external SKU matrix and pre-ship/enterprise certification gates deferred to the Microsoft Partnership Make-Ready List (docs/CURRENT_TODO.md).",
   "generated_at_date": "2027-01-01",
-  "branch": "fix/ci-perf-smoke-and-phase1-tier2",
+  "branch": "docs/ms-partner-make-ready-list",
   "base_commit": "935c77efc3cfbc3bb5ed36a28a417c19c7c0e4e1",
   "pyproject_version": "3.1.1",
   "reports_dir_gitignored": true,
   "reports_gitignore_rule": ".gitignore:62:reports/",
-  "adr_ratification_status": "Provisional (D0-Provisional maintained; Tier 1 + Tier 2 Debian 12 glibc WHPX PASSED on Win 11 Home x64; D0-Ratified awaits external Pro/Ent/SAC-ON/16 GB SKU matrix)",
+  "adr_ratification_status": "Provisional (D0-Provisional maintained for local Phase 02+ dev; Tier 1 + Tier 2 Debian 12 glibc WHPX PASSED on Win 11 Home x64; D0-Ratified awaits Microsoft Partnership Make-Ready external SKU matrix)",
   "evidence_files": {
     "feasibility_markdown": "docs/evidence/phase01_windows_feasibility_2027-01-01.md",
     "host_probe_json": "experiments/windows-runtime/results/host_probe_2027-01-01.json",
@@ -132,6 +134,12 @@
       "note": "Tier 1 measures bare-metal WHPX partition overhead (64 KiB guest), not the full company-lite Linux Trusted Service VM."
     }
   },
+  "deferred_to_ms_partner_make_ready": [
+    "Windows 11 Pro x64 hardware-matrix measurement (WHPX vs HCS vs Hyper-V WMI v2)",
+    "Windows 11 Enterprise x64 hardware-matrix measurement (incl. Credential Guard ON / policy baselines)",
+    "Windows 11 x64 with Smart App Control ON (signed VMM/installer check)",
+    "Windows 11 x64 16 GB RAM host idle headroom measurement (>= 2.00 GB free headroom per GAP-23)"
+  ],
   "pending_for_d0_ratified": [
     "Windows 11 Pro x64 hardware-matrix measurement (WHPX vs HCS vs Hyper-V WMI v2)",
     "Windows 11 Enterprise x64 hardware-matrix measurement (incl. Credential Guard ON / policy baselines)",

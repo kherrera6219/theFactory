@@ -1,13 +1,22 @@
 # Documentation revision history
 
-Document version: 2027.01.01.6
+Document version: 2027.01.01.7
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.6** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.7** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.7 · Application 3.1.1
+
+Move Phase 01 external Windows SKU matrix and pre-ship certification gates to Microsoft Partnership Make-Ready List and unblock local Phase 02
+
+- TF-22-051 · 1.0.2 · Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)
+- TF-25-002 · 1.4.9 · Current Handoff
+- TF-26-001 · 1.1.5 · Current TODO
+- TF-26-007 · 1.0.4 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.6 · Application 3.1.1
 

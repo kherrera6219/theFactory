@@ -1108,6 +1108,8 @@ Measured via `git ls-files` (excluding `node_modules/`, `dist/`, `.claude/worktr
 
 **Entry** • All replacement checks (Phase 08A, plus 08B if elected) pass on the exact candidate build.
 
+> **Microsoft Partnership Make-Ready List (`2027-01-01` owner decision).** While active development and testing proceed locally on Windows 11 Home x64 under `D0-Provisional` (Tier 1 + Tier 2 Debian 12 `glibc` WHPX already passed), the external Windows SKU matrix (Pro x64, Enterprise x64 w/ Credential Guard, Smart App Control ON, 16 GB RAM host), clean-install/UAC/signing gates, and enterprise compliance/demo items are tracked together in [CURRENT_TODO.md — Microsoft Partnership Make-Ready List](CURRENT_TODO.md#microsoft-partnership-make-ready-list-deferred-pre-ship--enterprise-gates).
+
 ### Work orders
 
 - [ ] **09.1  Validate the release candidate.** Repeat the release acceptance matrix checks against the exact signed build. Include restart recovery, provider outage, loss of disk space and a 72-hour supervised soak with capped or simulated spending. Record failures, repair attempts and repeated observations. Complete an independent review of privileged operations and guest isolation before broad distribution.
